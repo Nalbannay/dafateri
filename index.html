@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>دفاتري</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f3bccb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="دفاتري">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="fonts.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<meta name="robots" content="noindex">
+</head>
+<body>
+
+<main id="lib">
+  <header id="top">
+    <h1>دفاتري</h1>
+    <label id="find"><span data-i="search"></span><input id="q" type="search" placeholder="دوري بدفاترج" aria-label="بحث" autocomplete="off"></label>
+    <button id="bNew" class="main"><span data-i="plus"></span>جديد</button>
+    <button id="bMore" class="ic" aria-label="المزيد"><span data-i="dots"></span></button>
+  </header>
+  <nav id="bar">
+    <div id="tabs" role="tablist"></div>
+    <div id="crumbs"></div>
+    <button id="bSort" class="soft"></button>
+    <button id="bSel" class="soft">تحديد</button>
+  </nav>
+  <p id="sync" hidden></p>
+  <section id="grid" aria-live="polite"></section>
+  <div id="selbar" hidden></div>
+</main>
+
+<section id="ed" hidden>
+  <header class="edtop">
+    <button id="eBack" class="ic" aria-label="رجوع للمكتبة"><span data-i="back"></span></button>
+    <button id="eTitle" class="ttl"></button>
+    <span class="sp"></span>
+    <button id="eUndo" class="ic" aria-label="تراجع"><span data-i="undo"></span></button>
+    <button id="eRedo" class="ic" aria-label="إعادة"><span data-i="redo"></span></button>
+    <button id="ePages" class="ic" aria-label="الصفحات"><span data-i="pages"></span></button>
+    <button id="eAdd" class="ic" aria-label="إضافة صفحة"><span data-i="addpage"></span></button>
+    <button id="eMore" class="ic" aria-label="المزيد"><span data-i="dots"></span></button>
+  </header>
+  <div class="tools"><div id="tools"></div><div id="opts"></div></div>
+  <div id="view" dir="ltr">
+    <div id="stage"></div>
+    <canvas id="crisp"></canvas>
+    <canvas id="wet"></canvas>
+    <div id="sel" hidden></div>
+    <div id="selmenu" dir="rtl" hidden></div>
+    <div id="tbox" hidden></div>
+    <button id="pgno" dir="rtl" aria-label="الصفحات"></button>
+    <button id="zoom" aria-label="ملء العرض"></button>
+  </div>
+  <aside id="thumbs" hidden></aside>
+</section>
+
+<section id="doc" hidden>
+  <header class="edtop">
+    <button id="dBack" class="ic" aria-label="رجوع للمكتبة"><span data-i="back"></span></button>
+    <button id="dTitle" class="ttl"></button>
+    <span class="sp"></span>
+    <button id="dUndo" class="ic" aria-label="تراجع"><span data-i="undo"></span></button>
+    <button id="dRedo" class="ic" aria-label="إعادة"><span data-i="redo"></span></button>
+    <button id="dMore" class="ic" aria-label="المزيد"><span data-i="dots"></span></button>
+  </header>
+  <div class="tools"><div id="dtools"></div></div>
+  <div id="dview"><article id="page" class="sheet" contenteditable="true" spellcheck="false" aria-label="نص المستند"></article><p id="dcount"></p></div>
+</section>
+
+<div id="menu" hidden></div>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" hidden></div>
+<input id="file" type="file" hidden>
+
+<script src="lib/purify.min.js"></script>
+<script src="ui.js"></script>
+<script src="store.js"></script>
+<script src="ink.js"></script>
+<script src="editor.js"></script>
+<script src="docs.js"></script>
+<script src="library.js"></script>
+</body>
+</html>
