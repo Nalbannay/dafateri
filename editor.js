@@ -48,12 +48,12 @@ const Ed = (() => {
     moved(false, 1);
   }
   const canAdd = () => Math.abs(over) > VW * .36 && (P[pi].pdf || P[pi].items?.length);
-  function letGo(vx) { // finger lifted: turn the page, add one, or settle back
+  function letGo(vx, slop = 0) { // finger lifted: turn the page, add one, or settle back
     const o = over; over = 0;
     if (side() && o) {
       const next = o * sgn() < 0, last = next && pi === P.length - 1; over = o; const add = last && canAdd(); over = 0; more.textContent = '+ صفحة جديدة';
       if (add) return addPage(pi), true;
-      if (!last && (next || pi) && (Math.abs(o) > VW * .18 || Math.abs(vx) > .3 && Math.abs(o) > 18 && vx * o > 0)) return slide(pi + (next ? 1 : -1)), true;
+      if (!last && (next || pi) && (Math.abs(slop * o > 0 ? o + slop : o) > VW * .18 || Math.abs(vx) > .3 && Math.abs(o) > 18 && vx * o > 0)) return slide(pi + (next ? 1 : -1)), true;
     }
     const { x, y } = cam; clamp(); const to = { x: cam.x, y: cam.y }; cam.x = x; cam.y = y;
     return Math.hypot(x - to.x, y - to.y) < 1 ? false : (ease(to), true);
@@ -185,35 +185,53 @@ const Ed = (() => {
   view.addEventListener('touchstart', e => { if (!e.target.closest('textarea,button')) e.preventDefault(); }, { passive: false });
   view.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
   view.addEventListener('contextmenu', e => e.preventDefault());
+  // Keeping the page still under a writing hand. Once the pen is in use, a resting palm must never move the page:
+  // touches near the pen in time are ignored, and for a few seconds after it only a quick, clear swipe counts.
+  let penAt = null, rest = null;
+  const writing = () => T.finger === false && lastPen > 0 && T.tool !== 'hand';
+  function intent(q, d, now, two) { // 1: a real gesture, 0: not yet, -1: a palm
+    if (!writing()) return d >= (two ? 10 : 6) ? 1 : 0;
+    const t = now - q.t0; if (q.t0 - lastPen > 3000) return d >= 14 && d / t > .07 ? 1 : 0;
+    const by = penAt && Math.abs(q.x0 - penAt.x) < 330 && q.y0 - penAt.y > -60 && q.y0 - penAt.y < 420;
+    return d >= (by ? 44 : 24) ? 1 : t > 320 ? -1 : 0;
+  }
   view.addEventListener('pointerdown', e => {
     if (e.target.closest('#sel,#selmenu,#tbox,button')) return;
     closeMenu(); vr = view.getBoundingClientRect(); try { view.setPointerCapture(e.pointerId); } catch { }
     const x = e.clientX - vr.left, y = e.clientY - vr.top, now = performance.now(); arrive(); stopGlide();
     if (txt) { commitText(); if (T.tool === 'text') { gest = { dead: 1 }; ptr.set(e.pointerId, { x, y, off: 1 }); return; } }
     if (e.pointerType === 'pen') {
-      lastPen = now; if (T.finger == null) { T.finger = false; saveT(); tools(); }
-      if (pan?.on && now - pan.t0 < 900) { cam.x = pan.cx; cam.y = pan.cy; moved(true); } pan = null; ptr.forEach(q => q.off = 1);
+      lastPen = now; penAt = { x, y }; if (T.finger !== false) { T.finger = false; saveT(); tools(); } // the pen takes over from finger writing
+      if (act && !act.pen) cancel();
+      if (rest && ptr.size && Math.hypot(cam.x - rest.x, cam.y - rest.y) < 90 && Math.abs(cam.s / rest.s - 1) < .08) { over = 0; if (cam.x !== rest.x || cam.y !== rest.y || cam.s !== rest.s) { Object.assign(cam, rest); moved(true); } }
+      pan = null; if (gest) gest.two = null; ptr.forEach(q => q.off = 1);
       const rub = e.buttons & 32 || e.button === 5 || e.buttons & 2;
       return T.tool === 'hand' && !rub ? startPan(e, x, y) : start(e, x, y, rub ? 'eraser' : T.tool);
     }
     if (e.pointerType === 'mouse') { if (e.button === 1 || T.tool === 'hand') return startPan(e, x, y); if (e.button === 0) start(e, x, y, T.tool); return; }
-    if (e.isPrimary) { ptr.clear(); gest = null; pan = null; } const off = act?.pen || now - lastPen < 400; ptr.set(e.pointerId, { x, y, off }); if (off) return;
+    if (e.isPrimary) { ptr.clear(); gest = null; pan = null; } if (!ptr.size) rest = { ...cam }; const off = act?.pen || now - lastPen < 500; ptr.set(e.pointerId, { x, y, x0: x, y0: y, t0: now, off }); if (off) return;
     const L = [...ptr.values()].filter(q => !q.off);
     if (L.length === 1) { gest = { n: 1, t: now, far: 0 }; if (fingerWrites() && T.tool !== 'hand') start(e, x, y, T.tool); else startPan(e, x, y); }
-    else { if (act) cancel(); gest ||= { n: 1, t: now, far: 0 }; gest.n = L.length; pan = null; if (L.length === 2) { gest.two = twin(L); gest.rx = cam.x; gest.ry = cam.y; gest.vx = 0; gest.s0 = cam.s; } }
+    else { if (act) cancel(); gest ||= { n: 1, t: now, far: 0 }; gest.n = L.length; pan = null; if (L.length === 2) { gest.two = gest.from = twin(L); gest.t2 = now; gest.on = gest.zoom = 0; gest.rx = cam.x; gest.ry = cam.y; gest.vx = 0; gest.s0 = cam.s; } }
   });
   const twin = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 });
   const startPan = (e, x, y) => { over = 0; pan = { cx: cam.x, cy: cam.y, rx: cam.x, ry: cam.y, id: e.pointerId, x, y, x0: x, y0: y, vx: 0, vy: 0, t: performance.now(), t0: performance.now(), type: e.pointerType }; };
   view.addEventListener('pointermove', e => {
     const x = e.clientX - vr.left, y = e.clientY - vr.top;
-    if (act && act.id === e.pointerId) { if (act.pen) lastPen = performance.now(); return act.move(e, x, y); }
+    if (e.pointerType === 'pen') { lastPen = performance.now(); penAt = { x, y }; } // hovering counts too
+    if (act && act.id === e.pointerId) return act.move(e, x, y);
     const q = ptr.get(e.pointerId); if (q) { if (q.off) return; if (gest) gest.far = Math.max(gest.far, Math.hypot(x - q.x, y - q.y), gest.far); q.x = x; q.y = y; }
     if (gest?.two && !pan) {
       const L = [...ptr.values()].filter(v => !v.off); if (L.length < 2) return;
-      const n = twin(L), o = gest.two; gest.move = (gest.move || 0) + Math.hypot(n.x - o.x, n.y - o.y) + Math.abs(n.d - o.d); if (gest.move < 10) { gest.two = n; return; }
-      const s = Math.max(.25, Math.min(10, cam.s * n.d / o.d)), k = s / cam.s; gest.rx = n.x - (o.x - gest.rx) * k; gest.ry = n.y - (o.y - gest.ry) * k; gest.vx = gest.vx * .6 + (n.x - o.x) / 16 * .4; cam.s = s; gest.two = n; pull(gest.rx, gest.ry);
+      const n = twin(L), o = gest.two;
+      if (!gest.on) {
+        const f = gest.from; gest.move = Math.max(gest.move || 0, Math.hypot(n.x - f.x, n.y - f.y) + Math.abs(n.d - f.d)); const go_ = intent({ x0: f.x, y0: f.y, t0: gest.t2 }, gest.move, performance.now(), 1); gest.two = n;
+        if (go_ < 0) { L.forEach(v => v.off = 1); gest.two = null; } if (go_ < 1) return; gest.on = 1; return;
+      }
+      if (!gest.zoom && Math.abs(n.d - gest.from.d) > 28) { gest.zoom = 1; o.d = n.d; } // two fingers moving together never change the size
+      const s = gest.zoom ? Math.max(.25, Math.min(10, cam.s * n.d / o.d)) : cam.s, k = s / cam.s; gest.rx = n.x - (o.x - gest.rx) * k; gest.ry = n.y - (o.y - gest.ry) * k; gest.vx = gest.vx * .6 + (n.x - o.x) / 16 * .4; cam.s = s; gest.two = n; pull(gest.rx, gest.ry);
     } else if (pan && pan.id === e.pointerId) {
-      const now = performance.now(), dt = Math.max(1, now - pan.t), dx = x - pan.x, dy = y - pan.y; if (!pan.on && Math.hypot(x - pan.x0, y - pan.y0) < 6) return; if (!pan.on) { pan.on = 1; pan.ax = side() && P[pi].w * cam.s <= VW ? Math.abs(x - pan.x0) > Math.abs(y - pan.y0) ? 'x' : 'y' : ''; }
+      const now = performance.now(), dt = Math.max(1, now - pan.t), dx = x - pan.x, dy = y - pan.y; if (!pan.on) { const go_ = pan.type === 'touch' ? intent(pan, Math.hypot(x - pan.x0, y - pan.y0), now) : Math.hypot(x - pan.x0, y - pan.y0) >= 6 ? 1 : 0; if (go_ < 0) { if (q) q.off = 1; pan = null; } if (go_ < 1) return; pan.on = 1; pan.slop = x - pan.x0; pan.x = x; pan.y = y; pan.t = now; pan.ax = side() && P[pi].w * cam.s <= VW ? Math.abs(x - pan.x0) > Math.abs(y - pan.y0) ? 'x' : 'y' : ''; return; }
       if (pan.ax !== 'y') { pan.rx += dx; pan.vx = pan.vx * .6 + dx / dt * .4; } if (pan.ax !== 'x') { pan.ry += dy; pan.vy = pan.vy * .6 + dy / dt * .4; } pan.x = x; pan.y = y; pan.t = now; pull(pan.rx, pan.ry); if (!side()) pan.rx = cam.x;
       if (!hinted && pan.type === 'touch' && !lastPen && T.finger == null && T.tool !== 'hand' && iPad) { hinted = true; toast('الإصبع يحرك الصفحة والقلم يكتب. تبين تكتبين بصبعج؟ اضغطي زر الإصبع فوق.', 5000); }
     }
@@ -223,14 +241,14 @@ const Ed = (() => {
     if (act && act.id === e.pointerId) { const a = act; if (a.pen) lastPen = performance.now(); if (e.type === 'pointercancel') cancel(); else { a.move(e, x, y); act = null; a.end(x, y); if (a.after) sharp(); } }
     if (pan && pan.id === e.pointerId) {
       const p = pan; pan = null;
-      if (!p.on) { if (performance.now() - p.t0 < 350) tap(x, y); }
-      else if (letGo(performance.now() - p.t < 80 ? p.vx : 0)) { }
+      if (!p.on) { if (performance.now() - p.t0 < 350 && !(writing() && p.type === 'touch' && p.t0 - lastPen < 1500)) tap(x, y); }
+      else if (letGo(performance.now() - p.t < 80 ? p.vx : 0, p.slop)) { }
       else if (performance.now() - p.t < 60 && Math.hypot(p.vx, p.vy) > .15) { let { vx, vy } = p, last = performance.now(); const f = n => { const d = Math.min(40, n - last); last = n; cam.x += vx * d; cam.y += vy * d; const q = Math.pow(.9965, d); vx *= q; vy *= q; const y0 = cam.y; moved(); if (Math.hypot(vx, vy) > .03 && Math.abs(cam.y - y0) < 1) glide = requestAnimationFrame(f); }; glide = requestAnimationFrame(f); }
     }
     if (ptr.delete(e.pointerId) && !ptr.size) {
-      if (gest?.n > 1 && performance.now() - lastPen > 1200 && (gest.move || 0) < 10 && performance.now() - gest.t < 320) gest.n === 2 ? doUndo() : doRedo();
+      if (gest?.n > 1 && performance.now() - lastPen > 1500 && !gest.on && (gest.move || 0) < 10 && performance.now() - gest.t < 320) gest.n === 2 ? doUndo() : doRedo();
       gest = null;
-    } else if (gest?.two && [...ptr.values()].filter(v => !v.off).length < 2) { gest.two = null; if (gest.move >= 10) { if (Math.abs(cam.s / gest.s0 - 1) > .12) over = 0; letGo(gest.vx); } }
+    } else if (gest?.two && [...ptr.values()].filter(v => !v.off).length < 2) { gest.two = null; if (gest.on) { if (Math.abs(cam.s / gest.s0 - 1) > .12) over = 0; letGo(gest.vx); } }
   };
   view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
   let whX = 0, whT = 0, whL = 0;
