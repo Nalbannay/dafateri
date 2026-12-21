@@ -1,6 +1,11 @@
 // Small shared helpers: elements, icons, menus, dialogs, saving a file.
 'use strict';
 const $ = id => document.getElementById(id);
+// for iPads on older systems
+if (!Array.prototype.findLast) Object.defineProperty(Array.prototype, 'findLast', { configurable: true, writable: true, value(f) { for (let i = this.length - 1; i >= 0; i--) if (f(this[i], i, this)) return this[i]; } });
+if (!window.HTMLDialogElement?.prototype.showModal) { const d = $('dlg'); Object.defineProperty(d, 'open', { get: () => d.hasAttribute('open') }); d.showModal = () => { d.setAttribute('open', ''); d.style.cssText = 'position:fixed;inset:0;margin:auto;height:fit-content;z-index:50;box-shadow:0 0 0 100vmax #2a0c1a80'; }; d.close = () => { if (d.hasAttribute('open')) { d.removeAttribute('open'); d.dispatchEvent(new Event('close')); } }; }
+let errShown = 0;
+addEventListener('error', e => { const m = String(e.message || ''); if (!m || /ResizeObserver|^Script error/.test(m) || errShown++) return; setTimeout(() => toast('صار خطأ بالبرنامج: ' + m.slice(0, 140) + '. صوري الشاشة وأرسليها لي.', 12000)); });
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
   for (const k in props || {}) {
@@ -67,7 +72,7 @@ document.querySelectorAll('[data-i]').forEach(e => e.replaceWith(icon(e.dataset.
 function menu(anchor, rows) {
   const m = $('menu');
   m.replaceChildren(...(Array.isArray(rows) ? rows.filter(r => r === null || r).map(r => r === null ? el('hr') :
-    el('button', { class: r.bad && 'bad', onclick: () => { closeMenu(); r.f(); } }, r.i && icon(r.i, 22), r.t)) : [rows]));
+    el('button', { class: r.bad && 'bad', onpointerdown: e => e.preventDefault(), onclick: () => { closeMenu(); r.f(); } }, r.i && icon(r.i, 22), r.t)) : [rows]));
   m.hidden = false;
   const a = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - w - 8, a.right - w)) + 'px';

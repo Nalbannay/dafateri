@@ -76,13 +76,64 @@ const Ink = (() => {
     }
     return o;
   });
+
+  // typed text with formatting ('r'): the browser lays it out once, then it is painted word by word
+  const RTAGS = ['div', 'p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'span', 'font', 'ul', 'ol', 'li', 'h1', 'h2'];
+  const rclean = h => DOMPurify.sanitize(h || '', { ALLOWED_TAGS: RTAGS, ALLOWED_ATTR: ['style', 'class', 'color', 'face', 'size', 'dir'] });
+  const rcss = it => `font:${it.b ? 700 : 400} ${it.s}px "${it.f}",Tajawal,sans-serif;color:${it.c};text-align:${it.al === 'c' ? 'center' : it.al === 'l' ? 'left' : it.al === 'r' ? 'right' : 'start'}`;
+  let rdiv = null, fver = 0; try { document.fonts.addEventListener('loadingdone', () => fver++); } catch { }
+  const rcache = new WeakMap();
+  function rlay(it) {
+    const hit = rcache.get(it); if (hit && hit.v === fver) return hit.L;
+    if (!rdiv) { rdiv = document.createElement('div'); rdiv.setAttribute('aria-hidden', 'true'); document.body.append(rdiv); }
+    const d = rdiv, z = it.z || 1; d.className = 'rt' + (it.lh ? ' ruled' : ''); d.dir = it.d || 'rtl';
+    d.style.cssText = rcss(it) + `;position:absolute;left:-30000px;top:0;visibility:hidden;width:${it.w / z}px`; d.innerHTML = rclean(it.v);
+    const o = d.getBoundingClientRect(), ops = [], clear = /rgba\(\d+, \d+, \d+, 0\)|transparent/;
+    const walk = n => {
+      if (n.nodeType === 3) {
+        const cs = getComputedStyle(n.parentElement), fs = parseFloat(cs.fontSize), font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; mctx.font = font;
+        const asc = mctx.measureText('أ').fontBoundingBoxAscent ?? fs * .95; let un = 0, st = 0;
+        for (let e = n.parentElement; e; e = e.parentElement) { const l = getComputedStyle(e).textDecorationLine || ''; if (/underline/.test(l)) un = 1; if (/line-through/.test(l)) st = 1; if (e === d) break; }
+        const put = (a, b) => {
+          const g = document.createRange(); g.setStart(n, a); g.setEnd(n, b); const q = [...g.getClientRects()].filter(r => r.width); if (!q.length) return;
+          if (new Set(q.map(r => Math.round(r.top))).size > 1 && b - a > 1) { let k = a, top = null; for (let c = a; c < b; c++) { g.setStart(n, c); g.setEnd(n, c + 1); const y = Math.round(g.getBoundingClientRect().top); if (top !== null && y !== top) { put(k, c); k = c; } top = y; } if (k > a) put(k, b); return; }
+          const l = Math.min(...q.map(r => r.left)), r = Math.max(...q.map(r => r.right));
+          ops.push(['t', l - o.left, q[0].top - o.top + asc, n.data.slice(a, b), font, cs.color, cs.direction, un, st, r - l, fs]);
+        };
+        for (const w of n.data.matchAll(/\S+/g)) put(w.index, w.index + w[0].length);
+        return;
+      }
+      if (n.nodeType !== 1) return; const cs = getComputedStyle(n);
+      if (n !== d && !clear.test(cs.backgroundColor)) for (const r of cs.display === 'inline' ? [...n.getClientRects()] : [n.getBoundingClientRect()]) ops.push(['bg', r.left - o.left, r.top - o.top, r.width, r.height, cs.backgroundColor]);
+      if (n.tagName === 'LI') {
+        const r = n.getBoundingClientRect(), fs = parseFloat(cs.fontSize), lh = parseFloat(cs.lineHeight) || fs * 1.5, rtl = cs.direction === 'rtl', L = n.parentElement, top = r.top - o.top;
+        if (L.classList.contains('chk')) { const s = fs * .9; ops.push(['chk', rtl ? r.right - o.left - fs * .1 - s : r.left - o.left + fs * .1, top + (lh - s) / 2, s, n.classList.contains('done') ? 1 : 0]); }
+        else if (L.tagName === 'UL') ops.push(['dot', rtl ? r.right - o.left + 14 : r.left - o.left - 14, top + lh / 2, fs * .15, cs.color]);
+        else ops.push(['num', rtl ? r.right - o.left + 14 : r.left - o.left - 14, top + lh / 2, [...L.children].indexOf(n) + 1 + '.', `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`, cs.color, cs.direction]);
+      }
+      n.childNodes.forEach(walk);
+    };
+    walk(d); const L = { h: o.height, ops }; d.innerHTML = ''; rcache.set(it, { v: fver, L }); return L;
+  }
+  function rpaint(x, it) {
+    const L = rlay(it), z = it.z || 1; x.save(); x.translate(it.x, it.y); if (z !== 1) x.scale(z, z); x.textBaseline = 'alphabetic';
+    for (const o of L.ops) if (o[0] === 'bg') { x.fillStyle = o[5]; x.fillRect(o[1], o[2], o[3], o[4]); }
+    for (const o of L.ops) {
+      if (o[0] === 't') { x.font = o[4]; x.fillStyle = o[5]; x.direction = o[6]; x.textAlign = 'left'; x.fillText(o[3], o[1], o[2]); const th = Math.max(1, o[10] / 15); if (o[7]) x.fillRect(o[1], o[2] + o[10] * .14, o[9], th); if (o[8]) x.fillRect(o[1], o[2] - o[10] * .3, o[9], th); }
+      else if (o[0] === 'dot') { x.fillStyle = o[4]; x.beginPath(); x.arc(o[1], o[2], o[3], 0, 7); x.fill(); }
+      else if (o[0] === 'num') { x.font = o[4]; x.fillStyle = o[5]; x.direction = o[6]; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(o[3], o[1], o[2]); x.textBaseline = 'alphabetic'; }
+      else if (o[0] === 'chk') { const [, a, b, s, d] = o; x.lineWidth = 2; x.strokeStyle = x.fillStyle = '#b81f57'; x.beginPath(); x.roundRect ? x.roundRect(a, b, s, s, s * .22) : x.rect(a, b, s, s); d ? x.fill() : x.stroke(); if (d) { x.strokeStyle = '#fff'; x.lineWidth = s * .14; x.lineCap = 'round'; x.beginPath(); x.moveTo(a + s * .22, b + s * .52); x.lineTo(a + s * .43, b + s * .72); x.lineTo(a + s * .78, b + s * .3); x.stroke(); } }
+    }
+    x.restore();
+  }
   const fontsReady = async items => {
-    const set = new Set((items || []).filter(i => i.t === 't').map(i => (i.b ? '700 ' : '') + `20px "${i.f}"`));
+    const set = new Set((items || []).filter(i => i.t === 't' || i.t === 'r').flatMap(i => [(i.b ? '700 ' : '') + `20px "${i.f}"`, ...(i.t === 'r' ? FONTS.filter(([f]) => i.v.includes(f) || f === i.f).flatMap(([f]) => [`20px "${f}"`, `700 20px "${f}"`]) : [])]));
     await Promise.all([...set].map(f => document.fonts.load(f, 'أبa').catch(() => { })));
   };
 
   const box = it => memo(boxC, it, () => {
     if (it.t === 't') return [it.x, it.y, it.x + it.w, it.y + lines(it).length * it.s * LH];
+    if (it.t === 'r') return [it.x, it.y, it.x + it.w, it.y + Math.max(rlay(it).h, it.s) * (it.z || 1)];
     if (it.t === 'i') {
       const cx = it.x + it.w / 2, cy = it.y + it.h / 2, c = Math.abs(Math.cos(it.r || 0)), s = Math.abs(Math.sin(it.r || 0));
       const hw = (it.w * c + it.h * s) / 2, hh = (it.w * s + it.h * c) / 2;
@@ -118,7 +169,8 @@ const Ink = (() => {
       if (fills(it)) { x.fillStyle = it.c; x.fill(p); }
       else { x.strokeStyle = it.c; x.lineWidth = it.w; x.lineCap = x.lineJoin = 'round'; x.stroke(p); }
       if (it.k === 'h' || it.k === 'p') x.restore();
-    } else if (it.t === 't') {
+    } else if (it.t === 'r') rpaint(x, it);
+    else if (it.t === 't') {
       x.font = fontOf(it); x.fillStyle = it.c; x.textBaseline = 'alphabetic';
       const rtl = isAr(it.v); x.direction = rtl ? 'rtl' : 'ltr';
       const al = it.al || (rtl ? 'r' : 'l'); x.textAlign = al === 'c' ? 'center' : al === 'r' ? 'right' : 'left';
@@ -252,7 +304,7 @@ const Ink = (() => {
           const draw = () => { let q = [0, 0]; for (const c of cmds(it)) { if (c[0] === 'M') ops.push(P.moveTo(c[1], c[2])); else if (c[0] === 'L') ops.push(P.lineTo(c[1], c[2])); else if (c[0] === 'Z') { ops.push(P.closePath()); continue; } else ops.push(P.appendBezierCurve(q[0] + 2 / 3 * (c[1] - q[0]), q[1] + 2 / 3 * (c[2] - q[1]), c[3] + 2 / 3 * (c[1] - c[3]), c[4] + 2 / 3 * (c[2] - c[4]), c[3], c[4])); q = c.slice(-2); } };
           if (it.fl) { ops.push(P.pushGraphicsState(), P.setGraphicsState(G('Gf', { ca: .22 }))); draw(); ops.push(P.fill(), P.popGraphicsState()); }
           draw(); ops.push(fills(it) ? P.fill() : P.stroke(), P.popGraphicsState());
-        } else if (it.t === 't') {
+        } else if (it.t === 't' || it.t === 'r') {
           await fontsReady([it]);
           const k = 3, [x0, y0, x1, y1] = box(it), c = document.createElement('canvas'); c.width = Math.ceil((x1 - x0 + 20) * k); c.height = Math.ceil((y1 - y0 + 20) * k);
           const x = c.getContext('2d'); x.scale(k, k); x.translate(10 - x0, 10 - y0); drawItem(x, it);
@@ -309,6 +361,7 @@ const Ink = (() => {
   function move(it, f) { // f: {dx,dy,k,ox,oy,a}: scale k and turn a about (ox,oy), then shift
     const c = Math.cos(f.a || 0) * f.k, s = Math.sin(f.a || 0) * f.k, m = (x, y) => [r2((x - f.ox) * c - (y - f.oy) * s + f.ox + f.dx), r2((x - f.ox) * s + (y - f.oy) * c + f.oy + f.dy)];
     if (it.t === 's') { const n = stride(it.k), p = it.p.slice(); for (let i = 0; i < p.length; i += n) [p[i], p[i + 1]] = m(p[i], p[i + 1]); return { ...it, p, w: r2(it.w * f.k) }; }
+    if (it.t === 'r') return { ...it, x: r2((it.x - f.ox) * f.k + f.ox + f.dx), y: r2((it.y - f.oy) * f.k + f.oy + f.dy), w: r2(it.w * f.k), z: Math.round((it.z || 1) * f.k * 1000) / 1000 };
     if (it.t === 'i') { const [x, y] = m(it.x + it.w / 2, it.y + it.h / 2), w = it.w * f.k, h = it.h * f.k; return { ...it, x: r2(x - w / 2), y: r2(y - h / 2), w: r2(w), h: r2(h), r: (it.r || 0) + (f.a || 0) }; }
     const [x, y] = [(it.x - f.ox) * f.k + f.ox + f.dx, (it.y - f.oy) * f.k + f.oy + f.dy]; return { ...it, x: r2(x), y: r2(y), w: r2(it.w * f.k), s: r2(it.s * f.k) };
   }
@@ -343,7 +396,7 @@ const Ink = (() => {
     return ellipse(x0, y0, x1, y1);
   }
 
-  return { W0, H0, r2, stride, pts, FONTS, PAPERS, TPL, LH, fontOf, isAr, isDark, lines, fontsReady, box, boxOf, img, drawItem, drawItems, paper, pdf, pdfDraw, pdfPages, pageCanvas, toBlob, toPDF, shrink, near, cut, inside, move, shape, guess };
+  return { rlay, rclean, rcss, W0, H0, r2, stride, pts, FONTS, PAPERS, TPL, LH, fontOf, isAr, isDark, lines, fontsReady, box, boxOf, img, drawItem, drawItems, paper, pdf, pdfDraw, pdfPages, pageCanvas, toBlob, toPDF, shrink, near, cut, inside, move, shape, guess };
 })();
 
 // Covers

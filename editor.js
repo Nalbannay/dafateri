@@ -13,7 +13,7 @@ const Ed = (() => {
   const iPad = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
   // tool settings, remembered on this device
-  const DEF = { tool: 'pen', pen: { k: 'b', c: '#2b1a22', w: 2.4 }, hl: { c: '#ffe14d', w: 18 }, eraser: { m: 'part', w: 22 }, shape: { g: 'line', c: '#b81f57', w: 2.4, fl: 0 }, text: { f: 'Tajawal', s: 24, c: '#2b1a22', b: 0, al: '' }, finger: null, flip: 'ltr' }; // flip: ltr as in GoodNotes, rtl as in an Arabic book, down one under another
+  const DEF = { tool: 'pen', pen: { k: 'b', c: '#2b1a22', w: 2.4 }, hl: { c: '#ffe14d', w: 18 }, eraser: { m: 'part', w: 22 }, shape: { g: 'line', c: '#b81f57', w: 2.4, fl: 0 }, text: { f: 'Tajawal', s: 22, c: '#2b1a22', b: 0, al: '' }, finger: null, flip: 'ltr' }; // flip: ltr as in GoodNotes, rtl as in an Arabic book, down one under another
   let T = DEF; try { const o = JSON.parse(localStorage.dafTools || '{}'); T = { ...DEF, ...o }; for (const k of ['pen', 'hl', 'eraser', 'shape', 'text']) T[k] = { ...DEF[k], ...o[k] }; } catch { }
   const saveT = () => { try { localStorage.dafTools = JSON.stringify(T); } catch { } };
   const fingerWrites = () => T.finger ?? !iPad, fingerOn = () => fingerWrites() && T.tool !== 'hand';
@@ -107,7 +107,8 @@ const Ed = (() => {
     }
   }
   const dark = p => !p.pdf && Ink.isDark(p.c);
-  function soft(p, skip) { // the page's own canvas
+  const hid = p => sel?.live && sel.p === p ? sel.set : txt?.it && txt.p === p ? new Set([txt.it]) : null;
+  function soft(p, skip = hid(p)) { // the page's own canvas
     if (!p.el || p.state !== 2) return;
     const w = Math.round(p.w * BASE), h = Math.round(p.h * BASE); if (p.base.width !== w || p.base.height !== h) { p.base.width = w; p.base.height = h; }
     const x = p.base.getContext('2d'); x.setTransform(BASE, 0, 0, BASE, 0, 0); back(x, p); Ink.drawItems(x, p.items, dark(p), () => { soft(p); sharp(); }, skip); ribbon(x, p);
@@ -127,7 +128,7 @@ const Ed = (() => {
     const a = DPR * cam.s, k = key(), hi = [];
     for (const p of P) if (seen(p) && p.state === 2) {
       cx.save(); cx.setTransform(a, 0, 0, a, DPR * (cam.x + p.x * cam.s), DPR * (cam.y + p.y * cam.s)); cx.beginPath(); cx.rect(0, 0, p.w, p.h); cx.clip();
-      back(cx, p, k); Ink.drawItems(cx, p.items, dark(p), sharpSoon, sel?.live && sel.p === p ? sel.set : null); ribbon(cx, p); cx.restore();
+      back(cx, p, k); Ink.drawItems(cx, p.items, dark(p), sharpSoon, hid(p)); ribbon(cx, p); cx.restore();
       if (p.pdf && a > 1.55 && p.hi?.key !== k) hi.push(p);
     }
     clearTimeout(hiT); if (hi.length) hiT = setTimeout(async () => {
@@ -182,8 +183,8 @@ const Ed = (() => {
   // pointer input
   const ptr = new Map(); let pan = null, glide = 0, gest = null;
   const stopGlide = () => { cancelAnimationFrame(glide); glide = 0; goal = null; };
-  view.addEventListener('touchstart', e => { if (!e.target.closest('textarea,button')) e.preventDefault(); }, { passive: false });
-  view.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  view.addEventListener('touchstart', e => { if (!e.target.closest('#tbox,button')) e.preventDefault(); }, { passive: false });
+  view.addEventListener('touchmove', e => { if (!e.target.closest('#tarea')) e.preventDefault(); }, { passive: false });
   view.addEventListener('contextmenu', e => e.preventDefault());
   // Keeping the page still under a writing hand. Once the pen is in use, a resting palm must never move the page:
   // touches near the pen in time are ignored, and for a few seconds after it only a quick, clear swipe counts.
@@ -276,7 +277,7 @@ const Ed = (() => {
         ...base, move: (_, mx, my) => { poly.push(at(p, mx, my)); wetSoon(() => { onPage(wx, p); wx.strokeStyle = '#b81f57'; wx.lineWidth = 2 / cam.s; wx.setLineDash([7 / cam.s, 5 / cam.s]); wx.fillStyle = '#b81f5714'; wx.beginPath(); poly.forEach(q => wx.lineTo(...q)); wx.closePath(); wx.fill(); wx.stroke(); }); },
         end: () => { wetStop(); const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]), small = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * cam.s < 12; const L = small ? [p.items.findLast(i => Ink.near(i, ...poly[0], 10 / cam.s))].filter(Boolean) : p.items.filter(i => Ink.inside(i, poly)); if (L.length) pick(p, L); }
       };
-    } else if (tool === 'text') act = { ...base, move: () => { }, end: (mx, my) => { const q = at(p, mx, my), hit = p.items.findLast(i => i.t === 't' && Ink.near(i, ...q, 4)); editText(p, hit, q); } };
+    } else if (tool === 'text') { const q = at(p, x, y), hit = p.items.findLast(i => (i.t === 't' || i.t === 'r') && Ink.near(i, ...q, 6)); let drag = 0, ox = 0, oy = 0; act = { ...base, move: (_, mx, my) => { if (!hit) return; const n = at(p, mx, my); if (!drag && Math.hypot(n[0] - q[0], n[1] - q[1]) * cam.s > 8) { drag = 1; editText(p, hit, null, 1); ox = txt.x; oy = txt.y; } if (drag) { keepIn(ox + n[0] - q[0], oy + n[1] - q[1]); overlay(); } }, end: (mx, my) => { if (!drag) editText(p, hit, at(p, mx, my)); } }; }
   }
   function ink(e, x, y, p, base, tool) {
     const t = T[tool], k = tool === 'hl' ? 'h' : t.k, w = Ink.r2(t.w * (k === 'f' ? 1.5 : k === 'p' ? 1.35 : 1)), n = Ink.stride(k), pts = [], c = t.c; let last, sx = x, sy = y, pr = .5, held = null, lt = performance.now();
@@ -342,7 +343,7 @@ const Ed = (() => {
   function pick(p, L) { sel = { p, set: new Set(L), f: { dx: 0, dy: 0, k: 1, a: 0 } }; const b = Ink.boxOf(L); sel.b = b; sel.f.ox = b[0]; sel.f.oy = b[1]; selUI(); }
   function drop() { if (!sel) return; const live = sel.live; sel = null; selEl.hidden = selMenu.hidden = true; if (live) { wetStop(); sharp(); } }
   function selUI() {
-    const L = [...sel.set], t = L.length === 1 && L[0].t === 't', anyT = L.some(i => i.t === 't'), H_ = (c, f) => { const i = el('i', { class: c }); i.onpointerdown = e => dragSel(e, f); return i; };
+    const L = [...sel.set], t = L.length === 1 && /^[tr]$/.test(L[0].t), anyT = L.some(i => /^[tr]$/.test(i.t)), H_ = (c, f) => { const i = el('i', { class: c }); i.onpointerdown = e => dragSel(e, f); return i; };
     selEl.replaceChildren(...[H_('sz', 'size'), !anyT && H_('ro', 'turn'), t && H_('wi', 'width')].filter(Boolean));
     const B = (s, f) => el('button', { onclick: f }, s);
     selMenu.replaceChildren(...[t && B('تعديل', () => { const [i] = sel.set, p = sel.p; drop(); setTool('text'); editText(p, i); }), B('نسخ', () => { clip = L; toast('انتسخ. الصقيه من شريط أداة التحديد.'); opts(); }), B('تكرار', () => paste(L, 18)), L.some(i => i.t !== 'i') && B('اللون', e => menu(e.target, colorPad(INKS, null, c => { const n = new Map(L.map(i => [i, i.t === 'i' ? i : { ...i, c }])); swap(n); closeMenu(); }))), L.some(i => i.t === 'i') && B('للخلف', () => { const p = sel.p; commit([{ p, a: p.items, b: [...L, ...p.items.filter(i => !sel.set.has(i))] }]); }), B('مسح', delSel)].filter(Boolean));
@@ -361,7 +362,8 @@ const Ed = (() => {
       selEl.style.cssText = `left:${x0 - 6}px;top:${y0 - 6}px;width:${w + 12}px;height:${h + 12}px;transform:rotate(${f.a}rad)`;
       const mw = selMenu.offsetWidth, top = y0 - 118 > 0 ? y0 - 112 : y0 + h + 34; selMenu.style.left = Math.max(6, Math.min(VW - mw - 6, x0 + w / 2 - mw / 2)) + 'px'; selMenu.style.top = Math.max(6, Math.min(VH - 56, top)) + 'px';
     }
-    if (txt) tbox.style.transform = `translate(${(txt.p.x + txt.x) * cam.s + cam.x}px,${(txt.p.y + txt.y) * cam.s + cam.y}px) scale(${cam.s})`;
+    if (txt) tbox.style.setProperty('--k', cam.s * txt.z);
+    if (txt) tbox.style.transform = `translate(${(txt.p.x + txt.x) * cam.s + cam.x}px,${(txt.p.y + txt.y) * cam.s + cam.y}px) scale(${cam.s * txt.z})`;
   }
   selEl.onpointerdown = e => { if (e.target === selEl) dragSel(e, 'move'); };
   function dragSel(e, how) {
@@ -391,25 +393,54 @@ const Ed = (() => {
   }
   const onPage2 = p => wx.setTransform(DPR * cam.s, 0, 0, DPR * cam.s, DPR * (cam.x + p.x * cam.s), DPR * (cam.y + p.y * cam.s));
 
-  // text boxes
-  function editText(p, it, q) {
-    commitText(); const t = it || T.text, w = it ? it.w : Math.min(340, p.w - 40), rtl = !it;
-    if (it) Object.assign(T.text, { f: it.f, s: it.s, c: it.c, b: it.b, al: it.al || '' });
-    txt = { p, it, w, x: it ? it.x : Math.max(10, Math.min(p.w - w - 10, q[0] - w + 14)), y: it ? it.y : q[1] - t.s * .8 };
-    const a = txt.a = el('textarea', { id: 'tarea', rows: 1, dir: 'auto', 'aria-label': 'نص على الصفحة', value: it ? it.v : '' }); if (rtl) a.dir = 'rtl';
-    a.oninput = () => { a.dir = !a.value || Ink.isAr(a.value) ? 'rtl' : 'ltr'; a.style.height = '0'; a.style.height = a.scrollHeight + 'px'; };
-    tbox.replaceChildren(a); tbox.hidden = false; styleText(); tools();
-    if (it) { sel = { p, set: new Set([it]), live: 1, b: Ink.box(it), f: { ox: 0, oy: 0, dx: 0, dy: 0, k: 1, a: 0 } }; sharp(); sel = null; }
-    const sy = (p.y + txt.y) * cam.s + cam.y; if ((iPad || innerWidth < 900) && sy > VH * .4) { cam.y -= sy - VH * .25; txt.up = 1; moved(false, 1); }
-    overlay(); a.focus({ preventScroll: true });
+  // typing on the page: starts where she taps, across the page and on its lines; formatting as in Pages
+  const esc = v => v.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  let tr = null; // the last selection inside the text being typed
+  document.addEventListener('selectionchange', () => { const g = getSelection(); if (txt && g.rangeCount && txt.a.contains(g.anchorNode)) tr = g.getRangeAt(0).cloneRange(); });
+  const offs = new Map(); // where the first baseline falls in a 34px ruled line, per font
+  const baseOff = () => { const t = T.text, k = [t.f, t.s, t.b].join(); if (!offs.has(k)) { const o = Ink.rlay({ t: 'r', v: '<div>أ</div>', w: 300, f: t.f, s: t.s, c: '#000', b: t.b, lh: 1 }).ops.find(o => o[0] === 't'); offs.set(k, o ? o[2] : 24); } return offs.get(k); };
+  const RULE0 = 104, RULE = 34; // ruled paper: first line and spacing, as Ink.paper draws them
+  const onLine = (y, round) => { const off = baseOff(), k = Math.max(0, round ? Math.round((y + off + 3 - RULE0) / RULE) : Math.ceil((y - RULE0) / RULE)); return Ink.r2(RULE0 + RULE * k - 3 - off); };
+  function editText(p, it, q, quiet) {
+    commitText(); drop();
+    if (it) Object.assign(T.text, { f: it.f, s: it.s, c: it.c, b: it.b ? 1 : 0, al: it.al || '' });
+    const t = T.text, lh = it ? it.lh || 0 : !p.pdf && p.t === 'ruled' ? 1 : 0, z = it?.z || 1, w = it ? it.w : Ink.r2(p.w - 80);
+    txt = { p, it, w, z, lh, x: it ? it.x : 40, y: it ? it.y : lh ? onLine(q[1]) : Ink.r2(q[1] - t.s * .9) };
+    const a = txt.a = el('div', { id: 'tarea', class: 'rt' + (lh ? ' ruled' : ''), contentEditable: 'true', spellcheck: false, dir: it?.d || 'rtl', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'الكتابة على الصفحة' });
+    a.innerHTML = !it ? '<div><br></div>' : it.t === 'r' ? Ink.rclean(it.v) : it.v.split('\n').map(l => `<div>${esc(l) || '<br>'}</div>`).join('');
+    a.oninput = () => { const m = /[A-Za-z\u0590-\u08ff\ufb1d-\ufefc]/.exec(a.textContent); a.dir = m && !Ink.isAr(m[0]) ? 'ltr' : 'rtl'; };
+    a.onpaste = e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); };
+    a.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); commitText(); } };
+    a.onpointerdown = e => { const l = e.target.closest?.('ul.chk>li'); if (!l) return; const b = l.getBoundingClientRect(), rtl = getComputedStyle(l).direction === 'rtl', d = (rtl ? b.right - e.clientX : e.clientX - b.left) / (cam.s * z); if (d < parseFloat(getComputedStyle(l).fontSize) * 1.2) { e.preventDefault(); l.classList.toggle('done'); } };
+    const grip = (cls, label, f) => { const g = el('i', { class: cls, title: label, 'aria-label': label }); if (cls === 'mv') g.append(icon('hand', 22)); g.onpointerdown = e => { e.preventDefault(); e.stopPropagation(); try { g.setPointerCapture(e.pointerId); } catch { } const s0 = { cx: e.clientX, cy: e.clientY, x: txt.x, y: txt.y, w: txt.w }; g.onpointermove = v => { if (!txt) return; f((v.clientX - s0.cx) / cam.s, (v.clientY - s0.cy) / cam.s, s0); overlay(); }; g.onpointerup = g.onpointercancel = () => { g.onpointermove = g.onpointerup = g.onpointercancel = null; }; }; return g; };
+    tbox.replaceChildren(grip('mv', 'حركي الكتابة', (dx, dy, s0) => keepIn(s0.x + dx, s0.y + dy)),
+      grip('wl', 'عرض الكتابة', (dx, _, s0) => { const r = s0.x + s0.w, l = Math.max(0, Math.min(r - 60, s0.x + dx)); txt.x = Ink.r2(l); txt.w = Ink.r2(r - l); tbox.style.width = txt.w / z + 'px'; }),
+      grip('wr', 'عرض الكتابة', (dx, _, s0) => { txt.w = Ink.r2(Math.max(60, Math.min(p.w - txt.x, s0.w + dx))); tbox.style.width = txt.w / z + 'px'; }), a);
+    tbox.hidden = false; tr = null; styleText(); tools();
+    try { document.execCommand('styleWithCSS', false, true); document.execCommand('defaultParagraphSeparator', false, 'div'); } catch { }
+    if (it) { soft(p); sharp(); }
+    const sy = (p.y + txt.y) * cam.s + cam.y; if (quiet) return overlay(); if ((iPad || innerWidth < 900) && sy > VH * .4) { cam.y -= sy - VH * .25; txt.up = 1; moved(false, 1); }
+    overlay(); a.focus({ preventScroll: true }); const g = getSelection(), rg = document.createRange(); rg.selectNodeContents(a); rg.collapse(false); g.removeAllRanges(); g.addRange(rg);
   }
-  function styleText() { if (!txt) return; const a = txt.a, t = T.text; a.style.cssText = `font:${t.b ? 700 : 400} ${t.s}px/${Ink.LH} "${t.f}",Tajawal,sans-serif;color:${t.c};text-align:${t.al === 'c' ? 'center' : t.al === 'l' ? 'left' : t.al === 'r' ? 'right' : 'start'}`; tbox.style.width = txt.w + 'px'; a.oninput(); }
+  const keepIn = (x, y) => { txt.x = Ink.r2(Math.max(0, Math.min(txt.p.w - txt.w, x))); y = Math.max(0, Math.min(txt.p.h - txt.a.offsetHeight * txt.z - 4, y)); txt.y = txt.lh ? onLine(y, 1) : Ink.r2(y); }; // on its page, and on the lines
+  function styleText() { if (!txt) return; txt.a.style.cssText = Ink.rcss(T.text); tbox.style.width = txt.w / txt.z + 'px'; if (txt.lh) keepIn(txt.x, txt.y); overlay(); }
   function commitText() {
-    if (!txt) return; const { p, it, x, y, w, a, up } = txt, v = a.value.replace(/\s+$/, ''), t = T.text; txt = null; tbox.hidden = true; tbox.replaceChildren(); scrollTo(0, 0); if (up) letGo(0);
-    const n = v && { t: 't', id: it?.id || uid('t'), x: Ink.r2(x), y: Ink.r2(y), w, s: t.s, f: t.f, c: t.c, b: t.b, al: t.al, v };
-    if (!n && !it) return; if (n && it && JSON.stringify({ ...it, al: it.al || '' }) === JSON.stringify(n)) return sharp();
-    const b = it ? p.items.flatMap(i => i === it ? n || [] : i) : [...p.items, n]; commit([{ p, a: p.items, b }]); if (n) Ink.fontsReady([n]).then(() => { soft(p); sharp(); });
+    if (!txt) return; const { p, it, x, y, w, z, lh, a, up } = txt, t = T.text, v = Ink.rclean(a.innerHTML), empty = !a.textContent.trim() && !a.querySelector('li'), d = a.dir;
+    txt = null; tr = null; a.blur(); tbox.hidden = true; tbox.replaceChildren(); scrollTo(0, 0); if (up) letGo(0);
+    const n = !empty && { t: 'r', id: it?.id || uid('t'), x: Ink.r2(x), y: Ink.r2(y), w: Ink.r2(w), z, lh, d, f: t.f, s: t.s, c: t.c, b: t.b ? 1 : 0, al: t.al || '', v };
+    if (!n && !it) return opts();
+    if (n && it?.t === 'r' && ['x', 'y', 'w', 'z', 'lh', 'd', 'f', 's', 'c', 'b', 'al', 'v'].every(k => (it[k] ?? '') === (n[k] ?? ''))) { soft(p); sharp(); return opts(); }
+    const b = it ? p.items.flatMap(i => i === it ? n || [] : i) : [...p.items, n]; commit([{ p, a: p.items, b }]); opts(); if (n) Ink.fontsReady([n]).then(() => { soft(p); sharp(); });
   }
+  const back_ = () => { if (!txt) return false; txt.a.focus({ preventScroll: true }); if (tr && txt.a.contains(tr.startContainer)) { const g = getSelection(); g.removeAllRanges(); g.addRange(tr); } return true; };
+  const picked = () => txt && tr && !tr.collapsed && txt.a.contains(tr.commonAncestorContainer); // something selected inside the text, or the whole text
+  const fmt = (c, v) => { if (!back_()) return toast('اضغطي على الصفحة وابدي اكتبي أول.'); document.execCommand(c, false, v); txt.a.oninput(); };
+  function sizeBy(d) {
+    if (!picked()) { T.text.s = Math.max(10, Math.min(120, T.text.s + d)); saveT(); styleText(); return opts(); }
+    const n = tr.startContainer, cur = parseFloat(getComputedStyle(n.nodeType === 1 ? n : n.parentElement).fontSize) || T.text.s, px = Math.max(10, Math.min(120, Math.round(cur + d)));
+    fmt('fontSize', 7); txt.a.querySelectorAll('font[size="7"],span').forEach(e => { if (e.getAttribute('size') === '7' || /xxx-large/.test(e.style.fontSize)) { e.removeAttribute('size'); e.style.fontSize = px + 'px'; } });
+  }
+  function checklist() { if (!back_()) return toast('اضغطي على الصفحة وابدي اكتبي أول.'); document.execCommand('insertUnorderedList'); const g = getSelection().anchorNode, l = (g?.nodeType === 1 ? g : g?.parentElement)?.closest('ul'); if (l && txt.a.contains(l)) l.classList.toggle('chk', true); }
 
   // pictures and stickers
   async function addPic(b, w, h, max) {
@@ -451,9 +482,21 @@ const Ed = (() => {
     if (t === 'eraser') k.push(chip('يمسح اللي يلمسه', s.m === 'part', () => set('m', 'part')), chip('يمسح الخط كله', s.m === 'all', () => set('m', 'all')), gap(), ...wid([12, 22, 44], w => w * .55));
     if (t === 'shape') k.push(...[['line', 'خط'], ['arrow', 'سهم'], ['rect', 'مربع'], ['ell', 'دائرة'], ['tri', 'مثلث']].map(([v, n]) => chip(n, s.g === v, () => set('g', v))), chip('تعبئة', s.fl, () => set('fl', s.fl ? 0 : 1)), gap(), cols(INKS), gap(), ...wid([1.2, 2.4, 4, 7], w => 3 + w * 2.2));
     if (t === 'lasso') k.push(clip ? chip('لصق', 0, () => paste(clip)) : el('span', { class: 'chip', style: 'padding-top:7px' }, 'حوطي أي شي عشان تحركينه أو تكبرينه'), chip('تحديد الصفحة كلها', 0, () => { const p = P[cur()]; if (p?.items?.length) pick(p, p.items); }));
-    if (t === 'text') k.push(...Ink.FONTS.map(([f, n]) => { const c = chip(n, s.f === f, () => set('f', f)); c.style.fontFamily = `"${f}"`; return c; }), gap(), chip('أصغر', 0, () => set('s', Math.max(10, s.s - 3))), chip('أكبر', 0, () => set('s', Math.min(160, s.s + 3))), chip('عريض', s.b, () => set('b', s.b ? 0 : 1)), chip('وسط', s.al === 'c', () => set('al', s.al === 'c' ? '' : 'c')), gap(), cols(INKS));
+    if (t === 'text') { // one short row: lists of choices open from their button
+      const B = (k_, n, f, css = 'font-weight:800') => keep(el('button', { class: 'ic', title: n, 'aria-label': n, onclick: f }, ICON[k_] ? icon(k_) : el('span', { style: css + ';font-size:19px' }, k_)));
+      const list = (rows) => e => menu(e.currentTarget, el('div', {}, rows.map(([n, f, css]) => keep(el('button', { class: 'row', style: css || '', onclick: () => { closeMenu(); f(); } }, n)))));
+      const pad = (L, f, none) => e => menu(e.currentTarget, el('div', { style: 'display:flex;flex-wrap:wrap;max-width:280px' }, [...L.map(c => keep(el('button', { class: 'sw', 'aria-label': 'لون ' + c, onclick: () => { closeMenu(); f(c); } }, el('i', { style: '--c:' + c })))), none && keep(el('button', { class: 'chip', onclick: () => { closeMenu(); f('transparent'); } }, 'بدون'))].filter(Boolean)));
+      const fname = (Ink.FONTS.find(([f]) => f === s.f) || Ink.FONTS[0])[1], swatch = el('i', { style: `--c:${s.c}` });
+      k.push(keep(el('button', { class: 'chip', onclick: list([['نص', () => fmt('formatBlock', 'div')], ['عنوان', () => fmt('formatBlock', 'h2'), 'font-weight:700;font-size:19px'], ['عنوان كبير', () => fmt('formatBlock', 'h1'), 'font-weight:800;font-size:23px']]) }, 'نوع الفقرة ▾')),
+        keep(el('button', { class: 'chip', style: `font-family:"${s.f}"`, onclick: list(Ink.FONTS.map(([f, n]) => [n, () => picked() ? fmt('fontName', f) : set('f', f), `font-family:"${f}";font-size:19px`])) }, fname + ' ▾')), gap(),
+        chip('أصغر', 0, () => sizeBy(-2)), el('span', { class: 'chip', style: 'padding-top:7px' }, ar(s.s)), chip('أكبر', 0, () => sizeBy(2)), gap(),
+        B('B', 'عريض', () => picked() ? fmt('bold') : set('b', s.b ? 0 : 1)), B('I', 'مائل', () => fmt('italic'), 'font-style:italic;font-weight:600'), B('U', 'خط تحت', () => fmt('underline'), 'text-decoration:underline;font-weight:600'), B('S', 'مشطوب', () => fmt('strikeThrough'), 'text-decoration:line-through;font-weight:600'),
+        keep(el('button', { class: 'sw', title: 'لون الكلام', 'aria-label': 'لون الكلام', onclick: e => menu(e.currentTarget, colorPad(INKS, s.c, c => { closeMenu(); picked() ? fmt('foreColor', c) : set('c', c); })) }, swatch)), B('hl', 'تظليل', pad(HLS, c => fmt('hiliteColor', c), 1)), gap(),
+        B('ar', 'يمين', () => txt ? fmt('justifyRight') : set('al', 'r')), B('ac', 'وسط', () => txt ? fmt('justifyCenter') : set('al', 'c')), B('al', 'يسار', () => txt ? fmt('justifyLeft') : set('al', 'l')), gap(),
+        B('ul', 'نقاط', () => fmt('insertUnorderedList')), B('ol', 'أرقام', () => fmt('insertOrderedList')), B('chk', 'قائمة مهام', checklist), txt && chip('تم', 1, commitText));
+    }
     if (t === 'hand') k.push(el('span', { class: 'chip', style: 'padding-top:7px' }, 'حركي الصفحة بصبعج أو بالقلم. وروابط البلانر تفتح بضغطة.'));
-    o.replaceChildren(...k);
+    o.replaceChildren(...k.filter(Boolean));
   }
 
   // pages
@@ -511,13 +554,13 @@ const Ed = (() => {
   $('eAdd').onclick = e => { const i = cur(); menu(e.currentTarget, [{ t: 'صفحة بنفس الورق', i: 'addpage', f: () => addPage(i) }, { t: 'صفحة بورق ثاني', i: 'paper', f: () => { let t = 'ruled', c = '#ffffff', p = P[i]; const box = el('div'), draw = () => box.replaceChildren(...paperPick(t, c, p.w > p.h, (a, b) => { t = a; c = b; draw(); })); draw(); dialog('صفحة جديدة', box, [{ t: 'أضيفيها', main: 1, f: () => { closeDlg(); addPage(i, [{ id: uid('p'), ...like(p), t, c }]); } }, { t: 'إلغاء' }]); } }, { t: 'من ملف PDF أو صورة', i: 'import', f: () => fromFile(i) }, { t: 'نسخة من هالصفحة', i: 'copy', f: () => dup(i) }]); };
   $('eMore').onclick = e => { const i = cur(), it = item(); menu(e.currentTarget, [{ t: 'نزّلي الدفتر PDF', i: 'export', f: async () => { commitText(); await save(); exportItem(item()); } }, it.pages[0]?.pdf && { t: 'نزّلي الملف الأصلي', i: 'export', f: async () => offerFile(cleanName(it.title) + '.pdf', await Store.getBlob(it.pages[0].pdf.b)) }, { t: 'تغيير كفر الدفتر', i: 'cover', f: () => coverDlg(it) }, { t: 'طريقة التقليب', i: 'flip', f: () => menu($('eMore'), [['ltr', 'على جنب، مثل GoodNotes'], ['rtl', 'على جنب، مثل الكتاب العربي'], ['down', 'وحدة تحت الثانية']].map(([v, t]) => ({ t: (T.flip === v ? '✓ ' : '') + t, f: () => { const i = cur(); T.flip = v; saveT(); drop(); commitText(); cam.s = fitS(); layout(); cam.x = VW / 2; go(i); } }))) }, null, ...pageMenu(i)]); };
   addEventListener('keydown', e => {
-    if (!id || e.target.closest('input,textarea') || $('dlg').open) return; const m = e.ctrlKey || e.metaKey, k = e.code;
+    if (!id || e.target.closest('input,textarea,[contenteditable=true]') || $('dlg').open) return; const m = e.ctrlKey || e.metaKey, k = e.code;
     if (m && k === 'KeyZ') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); } else if (m && k === 'KeyY') { e.preventDefault(); doRedo(); }
     else if (m && k === 'KeyC' && sel) { clip = [...sel.set]; opts(); } else if ((k === 'Delete' || k === 'Backspace') && sel) { e.preventDefault(); delSel(); } else if (k === 'Escape') drop();
     else if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); slide(cur() + (k === 'PageDown' ? 1 : -1)); }
     else if (side() && (k === 'ArrowRight' || k === 'ArrowLeft')) { e.preventDefault(); slide(pi + (k === 'ArrowRight' ? 1 : -1) * sgn()); }
   });
-  addEventListener('paste', e => { if (!id || e.target.closest('input,textarea')) return; const F = [...e.clipboardData.files].filter(f => f.type.startsWith('image/')); if (F.length) { e.preventDefault(); putPics(F); } else if (clip) paste(clip); });
+  addEventListener('paste', e => { if (!id || e.target.closest('input,textarea,[contenteditable=true]')) return; const F = [...e.clipboardData.files].filter(f => f.type.startsWith('image/')); if (F.length) { e.preventDefault(); putPics(F); } else if (clip) paste(clip); });
   view.addEventListener('dragover', e => e.preventDefault()); view.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); putPics([...e.dataTransfer.files].filter(f => f.type.startsWith('image/'))); });
 
   return { open, close, save, get id() { return id; }, get pages() { return P; }, get cam() { return cam; } };
