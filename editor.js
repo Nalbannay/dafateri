@@ -14,7 +14,7 @@ const Ed = (() => {
   const DEF = { tool: 'pen', pen: { k: 'b', c: '#2b1a22', w: 2.4 }, hl: { c: '#ffe14d', w: 18 }, eraser: { m: 'part', w: 22 }, shape: { g: 'line', c: '#b81f57', w: 2.4, fl: 0 }, text: { f: 'Tajawal', s: 24, c: '#2b1a22', b: 0, al: '' }, finger: null, mine: {} };
   let T = DEF; try { const o = JSON.parse(localStorage.dafTools || '{}'); T = { ...DEF, ...o }; for (const k of ['pen', 'hl', 'eraser', 'shape', 'text']) T[k] = { ...DEF[k], ...o[k] }; } catch { }
   const saveT = () => { try { localStorage.dafTools = JSON.stringify(T); } catch { } };
-  const fingerWrites = () => T.finger ?? !iPad;
+  const fingerWrites = () => T.finger ?? !iPad, fingerOn = () => fingerWrites() && T.tool !== 'hand';
   const INKS = ['#2b1a22', '#1f3f8f', '#b81f57', '#2f7d4f', '#c9581b', '#7a4fa3', '#ffffff'], HLS = ['#ffe14d', '#ffb3cf', '#b4eca6', '#a8dcff', '#dcc0ff', '#ffcf94'];
 
   // layout and camera
@@ -33,8 +33,8 @@ const Ed = (() => {
     const hh = (H + 90) * cam.s; cam.y = hh < VH ? Math.min(20, Math.max(cam.y, 14)) : Math.max(VH - hh, Math.min(20, cam.y));
   }
   let settleT, ensureAt = 0;
-  function moved(now) {
-    clamp();
+  function moved(now, edge) { // edge 1: the page gives a little past its end under the finger; 2: on its way back
+    if (edge === 1) { const y = cam.y; clamp(); const d = y - cam.y; cam.y += Math.sign(d) * Math.min(70, Math.abs(d) * .3); } else if (!edge) clamp();
     stage.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.s})`;
     if (cc) { const k = cam.s / cc.s; crisp.style.transform = `translate(${cam.x - cc.x * k}px,${cam.y - cc.y * k}px) scale(${k})`; }
     overlay();
@@ -151,6 +151,10 @@ const Ed = (() => {
 
   // pointer input
   const ptr = new Map(); let pan = null, glide = 0, gest = null;
+  function springs() { // settle back if the page was pulled past its end
+    const y = cam.y; clamp(); const to = cam.y; cam.y = y; if (Math.abs(y - to) < 1) return false;
+    const f = () => { cam.y += (to - cam.y) * .2; if (Math.abs(to - cam.y) < .6) { cam.y = to; glide = 0; return moved(true); } moved(false, 2); glide = requestAnimationFrame(f); }; glide = requestAnimationFrame(f); return true;
+  }
   const stopGlide = () => { cancelAnimationFrame(glide); glide = 0; };
   view.addEventListener('touchstart', e => { if (!e.target.closest('textarea,button')) e.preventDefault(); }, { passive: false });
   view.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
@@ -162,18 +166,18 @@ const Ed = (() => {
     if (txt) { commitText(); if (T.tool === 'text') { gest = { dead: 1 }; ptr.set(e.pointerId, { x, y, off: 1 }); return; } }
     if (e.pointerType === 'pen') {
       lastPen = now; if (T.finger == null) { T.finger = false; saveT(); tools(); }
-      pan = null; ptr.forEach(q => q.off = 1);
+      if (pan?.on && now - pan.t0 < 900) { cam.x = pan.cx; cam.y = pan.cy; moved(true); } pan = null; ptr.forEach(q => q.off = 1);
       const rub = e.buttons & 32 || e.button === 5 || e.buttons & 2;
       return T.tool === 'hand' && !rub ? startPan(e, x, y) : start(e, x, y, rub ? 'eraser' : T.tool);
     }
     if (e.pointerType === 'mouse') { if (e.button === 1 || T.tool === 'hand') return startPan(e, x, y); if (e.button === 0) start(e, x, y, T.tool); return; }
-    const off = act?.pen || now - lastPen < 400 || lastPen && Math.max(e.width, e.height) > 70; ptr.set(e.pointerId, { x, y, off }); if (off) return;
+    if (e.isPrimary) { ptr.clear(); gest = null; pan = null; } const off = act?.pen || now - lastPen < 400; ptr.set(e.pointerId, { x, y, off }); if (off) return;
     const L = [...ptr.values()].filter(q => !q.off);
     if (L.length === 1) { gest = { n: 1, t: now, far: 0 }; if (fingerWrites() && T.tool !== 'hand') start(e, x, y, T.tool); else startPan(e, x, y); }
-    else { if (act) cancel(); gest.n = L.length; pan = null; if (L.length === 2) gest.two = twin(L); }
+    else { if (act) cancel(); gest ||= { n: 1, t: now, far: 0 }; gest.n = L.length; pan = null; if (L.length === 2) gest.two = twin(L); }
   });
   const twin = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 });
-  const startPan = (e, x, y) => pan = { id: e.pointerId, x, y, x0: x, y0: y, vx: 0, vy: 0, t: performance.now(), t0: performance.now(), type: e.pointerType };
+  const startPan = (e, x, y) => pan = { cx: cam.x, cy: cam.y, rx: cam.x, ry: cam.y, id: e.pointerId, x, y, x0: x, y0: y, vx: 0, vy: 0, t: performance.now(), t0: performance.now(), type: e.pointerType };
   view.addEventListener('pointermove', e => {
     const x = e.clientX - vr.left, y = e.clientY - vr.top;
     if (act && act.id === e.pointerId) { if (act.pen) lastPen = performance.now(); return act.move(e, x, y); }
@@ -184,7 +188,7 @@ const Ed = (() => {
       const s = Math.max(.25, Math.min(10, cam.s * n.d / o.d)), k = s / cam.s; cam.x = n.x - (o.x - cam.x) * k; cam.y = n.y - (o.y - cam.y) * k; cam.s = s; gest.two = n; moved();
     } else if (pan && pan.id === e.pointerId) {
       const now = performance.now(), dt = Math.max(1, now - pan.t), dx = x - pan.x, dy = y - pan.y; if (!pan.on && Math.hypot(x - pan.x0, y - pan.y0) < 6) return; pan.on = 1;
-      cam.x += dx; cam.y += dy; pan.vx = pan.vx * .6 + dx / dt * .4; pan.vy = pan.vy * .6 + dy / dt * .4; pan.x = x; pan.y = y; pan.t = now; moved();
+      pan.rx += dx; pan.ry += dy; cam.x = pan.rx; cam.y = pan.ry; pan.vx = pan.vx * .6 + dx / dt * .4; pan.vy = pan.vy * .6 + dy / dt * .4; pan.x = x; pan.y = y; pan.t = now; moved(false, 1); pan.rx = cam.x;
       if (!hinted && pan.type === 'touch' && !lastPen && T.finger == null && T.tool !== 'hand' && iPad) { hinted = true; toast('الإصبع يحرك الصفحة والقلم يكتب. تبين تكتبين بصبعج؟ اضغطي زر الإصبع فوق.', 5000); }
     }
   });
@@ -194,6 +198,7 @@ const Ed = (() => {
     if (pan && pan.id === e.pointerId) {
       const p = pan; pan = null;
       if (!p.on) { if (performance.now() - p.t0 < 350) tap(x, y); }
+      else if (springs()) { }
       else if (performance.now() - p.t < 60 && Math.hypot(p.vx, p.vy) > .15) { let { vx, vy } = p, last = performance.now(); const f = n => { const d = Math.min(40, n - last); last = n; cam.x += vx * d; cam.y += vy * d; const q = Math.pow(.9965, d); vx *= q; vy *= q; const y0 = cam.y; moved(); if (Math.hypot(vx, vy) > .03 && Math.abs(cam.y - y0) < 1) glide = requestAnimationFrame(f); }; glide = requestAnimationFrame(f); }
     }
     if (ptr.delete(e.pointerId) && !ptr.size) {
@@ -379,7 +384,7 @@ const Ed = (() => {
   function setTool(t) { if (t !== 'text') commitText(); if (t !== 'lasso') drop(); T.tool = t; saveT(); tools(); }
   function tools() {
     $('tools').replaceChildren(...TOOLS.map(([k, n]) => el('button', { class: 'ic' + (T.tool === k ? ' on' : ''), title: n, 'aria-label': n, 'aria-pressed': T.tool === k, onclick: async e => { const b = e.currentTarget; if (k === 'image') return putPics(await pickFiles('image/*', true)); if (k === 'sticker') return stickers(b); setTool(k); } }, icon(k))), el('span', { class: 'gap' }),
-      el('button', { class: 'ic' + (fingerWrites() ? ' on' : ''), title: 'الكتابة بالإصبع', 'aria-label': 'الكتابة بالإصبع', 'aria-pressed': fingerWrites(), onclick: () => { T.finger = !fingerWrites(); saveT(); tools(); toast(T.finger ? 'الحين تكتبين بصبعج. حركي الصفحة بصبعين.' : 'الحين القلم بس يكتب، والإصبع يحرك الصفحة.'); } }, icon('finger')));
+      el('button', { class: 'ic' + (fingerOn() ? ' on' : ''), title: 'الكتابة بالإصبع', 'aria-label': 'الكتابة بالإصبع', 'aria-pressed': fingerOn(), onclick: () => { const on = !fingerOn(); T.finger = on; if (on && T.tool === 'hand') T.tool = 'pen'; saveT(); tools(); toast(on ? 'الحين صبعج يكتب. حركي الصفحة بصبعين.' : 'الحين القلم بس يكتب، والإصبع يحرك الصفحة.'); } }, icon('finger')));
     opts();
   }
   const keep = b => { b.onpointerdown = e => { if (txt) e.preventDefault(); }; return b; };
@@ -401,7 +406,7 @@ const Ed = (() => {
     if (t === 'shape') k.push(...[['line', 'خط'], ['arrow', 'سهم'], ['rect', 'مربع'], ['ell', 'دائرة'], ['tri', 'مثلث']].map(([v, n]) => chip(n, s.g === v, () => set('g', v))), chip('تعبئة', s.fl, () => set('fl', s.fl ? 0 : 1)), gap(), cols(INKS), gap(), ...wid([1.2, 2.4, 4, 7], w => 3 + w * 2.2));
     if (t === 'lasso') k.push(clip ? chip('لصق', 0, () => paste(clip)) : el('span', { class: 'chip', style: 'padding-top:7px' }, 'حوطي أي شي عشان تحركينه أو تكبرينه'), chip('تحديد الصفحة كلها', 0, () => { const p = P[cur()]; if (p?.items?.length) pick(p, p.items); }));
     if (t === 'text') k.push(...Ink.FONTS.map(([f, n]) => { const c = chip(n, s.f === f, () => set('f', f)); c.style.fontFamily = `"${f}"`; return c; }), gap(), chip('أصغر', 0, () => set('s', Math.max(10, s.s - 3))), chip('أكبر', 0, () => set('s', Math.min(160, s.s + 3))), chip('عريض', s.b, () => set('b', s.b ? 0 : 1)), chip('وسط', s.al === 'c', () => set('al', s.al === 'c' ? '' : 'c')), gap(), cols(INKS));
-    if (t === 'hand') k.push(el('span', { class: 'chip', style: 'padding-top:7px' }, 'حركي الصفحة، واضغطي على روابط البلانر عشان تنتقلين'));
+    if (t === 'hand') k.push(el('span', { class: 'chip', style: 'padding-top:7px' }, 'حركي الصفحة بصبعج أو بالقلم. وروابط البلانر تفتح بضغطة.'));
     o.replaceChildren(...k);
   }
 

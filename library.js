@@ -155,8 +155,9 @@ const isBackup = async f => { try { await lib('jszip.min.js'); return !!(await J
 async function bringBack(f) { toast('أرجع دفاترج…', 0); const z = await JSZip.loadAsync(f), j = JSON.parse(await z.file('dafateri.json').async('string')), n = await Store.restore(j, id => z.file('files/' + id)?.async('arraybuffer')); toast(n ? `رجع ${ar(n)} من النسخة.` : 'كل اللي بالنسخة موجود عندج من قبل.'); render(); }
 
 // top bar
+const VERSION = '٢'; let checkNew = null;
 $('bNew').onclick = e => menu(e.currentTarget, [{ t: 'دفتر', i: 'book', f: newNote }, { t: 'مستند مكتوب', i: 'doc', f: newDoc }, { t: 'فولدر', i: 'folder', f: () => folderDlg() }, null, { t: 'ملف من الآيباد', i: 'import', f: () => bring() }, { t: 'صور من الألبوم', i: 'image', f: async () => bring(await pickFiles('image/*', true)) }]);
-$('bMore').onclick = e => menu(e.currentTarget, [{ t: 'نزّلي نسخة احتياطية', i: 'save', f: backup }, { t: 'رجعي نسخة احتياطية', i: 'back2', f: async () => { const F = await pickFiles('', false); if (F[0]) await isBackup(F[0]) ? bringBack(F[0]) : toast('هالملف مو نسخة احتياطية من دفاتري.'); } }, L.tab === 'trash' && { t: 'فضّي السلة', i: 'trash', bad: 1, f: async () => { const I = live(S.items).filter(i => i.trash); if (I.length && await ask('تفضين السلة؟', `راح ينمسح ${ar(I.length)} نهائي.`, 'فضيها')) for (const i of I) await Store.purge(i); } }, null, { t: S.cloud === 'on' ? 'محفوظة بحسابج وعلى الجهاز' : 'محفوظة على هالجهاز', i: 'cover', f: () => toast(S.cloud === 'on' ? 'دفاترج خاصة فيج، وتفتح على أي جهاز تدخلين فيه بحسابج.' : 'دفاترج على هالجهاز بس. نزّلي نسخة احتياطية كل فترة.', 5000) }]);
+$('bMore').onclick = e => menu(e.currentTarget, [{ t: 'نزّلي نسخة احتياطية', i: 'save', f: backup }, { t: 'رجعي نسخة احتياطية', i: 'back2', f: async () => { const F = await pickFiles('', false); if (F[0]) await isBackup(F[0]) ? bringBack(F[0]) : toast('هالملف مو نسخة احتياطية من دفاتري.'); } }, L.tab === 'trash' && { t: 'فضّي السلة', i: 'trash', bad: 1, f: async () => { const I = live(S.items).filter(i => i.trash); if (I.length && await ask('تفضين السلة؟', `راح ينمسح ${ar(I.length)} نهائي.`, 'فضيها')) for (const i of I) await Store.purge(i); } }, null, { t: S.cloud === 'on' ? 'محفوظة بحسابج وعلى الجهاز' : 'محفوظة على هالجهاز', i: 'cover', f: () => toast(S.cloud === 'on' ? 'دفاترج خاصة فيج، وتفتح على أي جهاز تدخلين فيه بحسابج.' : 'دفاترج على هالجهاز بس. نزّلي نسخة احتياطية كل فترة.', 5000) }, checkNew && { t: `الإصدار ${VERSION}، دوري تحديث`, i: 'back2', f: checkNew }]);
 $('bSort').onclick = e => menu(e.currentTarget, Object.entries(SORTS).map(([k, n]) => ({ t: n, f: () => { L.sort = k; try { localStorage.dafSort = k; } catch { } render(); } })));
 $('bSel').onclick = () => { L.sel = L.sel ? null : new Set(); render(); };
 $('q').oninput = e => { L.q = e.target.value.trim(); render(); };
@@ -175,6 +176,7 @@ Store.on(w => w === 'sync' ? (S.cloud === 'on' && !$('grid').querySelector('.it'
       navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !went) { went = true; location.reload(); } });
       r.addEventListener('updatefound', () => r.installing?.addEventListener('statechange', () => setTimeout(take, 200)));
       Store.on(w => w === 'items' && take()); take();
+      checkNew = async () => { toast('أدور تحديث…', 0); try { await r.update(); if (r.installing || r.waiting) { toast('فيه إصدار جديد، ينزل الحين ويفتح بروحه.', 8000); take(); } else toast(`عندج آخر إصدار (${VERSION}).`); } catch { toast('ما قدرت أدور تحديث. تأكدي من النت.'); } };
       addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => { }); });
     }).catch(() => { });
   }
