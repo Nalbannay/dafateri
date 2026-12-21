@@ -6,12 +6,14 @@ const Ed = (() => {
   const view = $('view'), stage = $('stage'), crisp = $('crisp'), wet = $('wet'), cx = crisp.getContext('2d'), wx = wet.getContext('2d');
   const selEl = $('sel'), selMenu = $('selmenu'), tbox = $('tbox'), BASE = 1.25, GAP = 28;
   let id = null, P = [], cam = { s: 1, x: 0, y: 0 }, cc = null, VW = 0, VH = 0, DPR = 1, H = 0, W = 0, vr = { left: 0, top: 0 };
+  let pi = 0, over = 0; // the page she is on, and how far it is pulled sideways past its edge
+  const side = () => T.flip !== 'down', sgn = () => T.flip === 'rtl' ? -1 : 1;
   let undo = [], redo = [], sel = null, act = null, txt = null, clip = null, lastPen = 0, hinted = false;
   const item = () => Store.S.items.get(id), key = () => [cam.s, cam.x, cam.y].map(v => v.toFixed(2)).join();
   const iPad = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
   // tool settings, remembered on this device
-  const DEF = { tool: 'pen', pen: { k: 'b', c: '#2b1a22', w: 2.4 }, hl: { c: '#ffe14d', w: 18 }, eraser: { m: 'part', w: 22 }, shape: { g: 'line', c: '#b81f57', w: 2.4, fl: 0 }, text: { f: 'Tajawal', s: 24, c: '#2b1a22', b: 0, al: '' }, finger: null, mine: {} };
+  const DEF = { tool: 'pen', pen: { k: 'b', c: '#2b1a22', w: 2.4 }, hl: { c: '#ffe14d', w: 18 }, eraser: { m: 'part', w: 22 }, shape: { g: 'line', c: '#b81f57', w: 2.4, fl: 0 }, text: { f: 'Tajawal', s: 24, c: '#2b1a22', b: 0, al: '' }, finger: null, flip: 'ltr' }; // flip: ltr as in GoodNotes, rtl as in an Arabic book, down one under another
   let T = DEF; try { const o = JSON.parse(localStorage.dafTools || '{}'); T = { ...DEF, ...o }; for (const k of ['pen', 'hl', 'eraser', 'shape', 'text']) T[k] = { ...DEF[k], ...o[k] }; } catch { }
   const saveT = () => { try { localStorage.dafTools = JSON.stringify(T); } catch { } };
   const fingerWrites = () => T.finger ?? !iPad, fingerOn = () => fingerWrites() && T.tool !== 'hand';
@@ -20,37 +22,64 @@ const Ed = (() => {
   // layout and camera
   function layout() {
     let y = 0; W = Math.max(1, ...P.map(p => p.w));
-    for (const p of P) { p.x = -p.w / 2; p.y = y; y += p.h + GAP; if (p.el) place(p); }
-    H = y;
-    more.style.cssText = `left:0;top:${H + 10}px`;
+    P.forEach((p, i) => { if (side()) { p.x = sgn() * i * (W + 60) - p.w / 2; p.y = 0; } else { p.x = -p.w / 2; p.y = y; y += p.h + GAP; } if (p.el) place(p); });
+    H = side() ? Math.max(...P.map(p => p.h)) : y;
+    more.style.cssText = side() ? (l => l ? `left:${sgn() > 0 ? l.x + l.w + 26 : l.x - 26}px;top:300px;transform:${sgn() > 0 ? 'none' : 'translateX(-100%)'}` : '')(P[P.length - 1]) : `left:0;top:${H + 10}px`;
   }
   const more = el('button', { id: 'more', dir: 'rtl', onclick: () => addPage(P.length - 1) }, '+ صفحة جديدة');
   const place = p => p.el.style.cssText = `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px;background:${p.pdf ? '#fff' : p.c}`;
-  const fitS = () => Math.min((VW - (VW > 700 ? 48 : 12)) / W, 1.75);
+  const fitS = () => Math.min((VW - (VW > 700 ? 48 : 12)) / (side() ? P[pi]?.w || W : W), 1.75);
+  const homeX = p => p.w * cam.s <= VW ? VW / 2 - (p.x + p.w / 2) * cam.s : VW - (p.x + p.w) * cam.s - 24;
   function clamp() {
+    const p = P[pi];
+    if (side() && p) { // one page at a time
+      cam.s = Math.max(fitS() * .75, Math.min(10, cam.s)); const w = p.w * cam.s, h = p.h * cam.s;
+      cam.x = w <= VW ? homeX(p) : Math.max(VW - (p.x + p.w) * cam.s - 24, Math.min(24 - p.x * cam.s, cam.x));
+      cam.y = h + 28 <= VH ? Math.max(14, (VH - h) / 2) : Math.max(VH - h - 66, Math.min(14, cam.y)); return;
+    }
     cam.s = Math.max(Math.min(.25, fitS()), Math.min(10, cam.s));
     const hw = W / 2 * cam.s, m = 40; cam.x = hw * 2 + 2 * m <= VW ? VW / 2 : Math.max(VW - hw - m, Math.min(hw + m, cam.x));
     const hh = (H + 90) * cam.s; cam.y = hh < VH ? Math.min(20, Math.max(cam.y, 14)) : Math.max(VH - hh, Math.min(20, cam.y));
   }
+  // follow the finger: past an edge the page gives a little, or the neighbouring page slides in
+  function pull(x, y) {
+    cam.x = x; cam.y = y; clamp(); const dx = x - cam.x, dy = y - cam.y; cam.y += Math.sign(dy) * Math.min(70, Math.abs(dy) * .3); over = 0;
+    if (side()) { over = dx; const next = dx * sgn() < 0, end = next ? pi === P.length - 1 : !pi; cam.x += dx * (end ? next ? .6 : .25 : 1); if (end && next) more.textContent = canAdd() ? 'اتركي وتنضاف' : '+ صفحة جديدة'; }
+    moved(false, 1);
+  }
+  const canAdd = () => Math.abs(over) > VW * .36 && (P[pi].pdf || P[pi].items?.length);
+  function letGo(vx) { // finger lifted: turn the page, add one, or settle back
+    const o = over; over = 0;
+    if (side() && o) {
+      const next = o * sgn() < 0, last = next && pi === P.length - 1; over = o; const add = last && canAdd(); over = 0; more.textContent = '+ صفحة جديدة';
+      if (add) return addPage(pi), true;
+      if (!last && (next || pi) && (Math.abs(o) > VW * .18 || Math.abs(vx) > .3 && Math.abs(o) > 18 && vx * o > 0)) return slide(pi + (next ? 1 : -1)), true;
+    }
+    const { x, y } = cam; clamp(); const to = { x: cam.x, y: cam.y }; cam.x = x; cam.y = y;
+    return Math.hypot(x - to.x, y - to.y) < 1 ? false : (ease(to), true);
+  }
+  let goal = null; const arrive = () => { if (!goal) return; const g = goal; goal = null; stopGlide(); cam.x = g.x; cam.y = g.y; moved(true); }; // a pen landing mid-turn finds the page already in place
+  function ease(to) { const f = () => { cam.x += (to.x - cam.x) * .22; cam.y += (to.y - cam.y) * .22; if (Math.hypot(to.x - cam.x, to.y - cam.y) < .7) { cam.x = to.x; cam.y = to.y; glide = 0; goal = null; return moved(true); } moved(false, 1); glide = requestAnimationFrame(f); }; stopGlide(); goal = to; glide = requestAnimationFrame(f); }
+  function slide(j) { j = Math.max(0, Math.min(P.length - 1, j)); if (!side() || Math.abs(j - pi) > 1) return go(j); commitText(); drop(); pi = j; const p = P[j], h = p.h * cam.s; ensure(); ease({ x: homeX(p), y: h + 28 <= VH ? Math.max(14, (VH - h) / 2) : 14 }); }
   let settleT, ensureAt = 0;
-  function moved(now, edge) { // edge 1: the page gives a little past its end under the finger; 2: on its way back
-    if (edge === 1) { const y = cam.y; clamp(); const d = y - cam.y; cam.y += Math.sign(d) * Math.min(70, Math.abs(d) * .3); } else if (!edge) clamp();
+  function moved(now, free) {
+    if (!free) clamp();
     stage.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.s})`;
     if (cc) { const k = cam.s / cc.s; crisp.style.transform = `translate(${cam.x - cc.x * k}px,${cam.y - cc.y * k}px) scale(${k})`; }
-    overlay();
+    overlay(); mark();
     const i = cur(); $('pgno').textContent = `${ar(i + 1)} من ${ar(P.length)}`; $('zoom').textContent = ar(Math.round(cam.s / fitS() * 100)) + '٪';
     if (performance.now() - ensureAt > 140) { ensureAt = performance.now(); ensure(); }
     clearTimeout(settleT); settleT = setTimeout(() => { ensure(); sharp(); remember(); }, now ? 0 : 90);
   }
   const remember = () => { try { localStorage['pg:' + id] = cur(); } catch { } };
-  const seen = (p, m = 0) => p.y * cam.s + cam.y < VH + m && (p.y + p.h) * cam.s + cam.y > -m;
-  const cur = () => { const mid = (VH * .4 - cam.y) / cam.s, i = P.findIndex(p => p.y + p.h + GAP > mid); return i < 0 ? P.length - 1 : i; };
+  const seen = (p, m = 0) => p.y * cam.s + cam.y < VH + m && (p.y + p.h) * cam.s + cam.y > -m && p.x * cam.s + cam.x < VW + m && (p.x + p.w) * cam.s + cam.x > -m;
+  const cur = () => { if (side()) return Math.min(pi, P.length - 1); const mid = (VH * .4 - cam.y) / cam.s, i = P.findIndex(p => p.y + p.h + GAP > mid); return i < 0 ? P.length - 1 : i; };
   const pageAt = (x, y) => { const a = (x - cam.x) / cam.s, b = (y - cam.y) / cam.s; return P.find(p => a >= p.x && a <= p.x + p.w && b >= p.y && b <= p.y + p.h); };
   const at = (p, x, y) => [(x - cam.x) / cam.s - p.x, (y - cam.y) / cam.s - p.y];
-  function go(i, top) { const p = P[Math.max(0, Math.min(P.length - 1, i))]; stopGlide(); cam.y = 14 - p.y * cam.s - (top || 0); moved(true); }
+  function go(i, top) { pi = Math.max(0, Math.min(P.length - 1, i)); const p = P[pi]; stopGlide(); over = 0; if (side()) cam.x = homeX(p); cam.y = 14 - p.y * cam.s - (top || 0); moved(true); }
   function size() {
     const r = view.getBoundingClientRect(); vr = r; if (!r.width) return;
-    const k = VW ? r.width / VW : 0; VW = r.width; VH = r.height; DPR = Math.min(2, devicePixelRatio || 1);
+    const k = VW ? r.width / VW : 0; stopGlide(); over = 0; VW = r.width; VH = r.height; DPR = Math.min(2, devicePixelRatio || 1);
     for (const c of [crisp, wet]) { c.width = Math.round(VW * DPR); c.height = Math.round(VH * DPR); }
     cc = null; if (k && P.length) { cam.s *= k; cam.x *= k; cam.y *= k; moved(true); }
   }
@@ -81,7 +110,7 @@ const Ed = (() => {
   function soft(p, skip) { // the page's own canvas
     if (!p.el || p.state !== 2) return;
     const w = Math.round(p.w * BASE), h = Math.round(p.h * BASE); if (p.base.width !== w || p.base.height !== h) { p.base.width = w; p.base.height = h; }
-    const x = p.base.getContext('2d'); x.setTransform(BASE, 0, 0, BASE, 0, 0); back(x, p); Ink.drawItems(x, p.items, dark(p), () => { soft(p); sharp(); }, skip);
+    const x = p.base.getContext('2d'); x.setTransform(BASE, 0, 0, BASE, 0, 0); back(x, p); Ink.drawItems(x, p.items, dark(p), () => { soft(p); sharp(); }, skip); ribbon(x, p);
   }
   function back(x, p, hi) {
     if (!p.pdf) return Ink.paper(x, p.t, p.w, p.h, p.c);
@@ -90,6 +119,7 @@ const Ed = (() => {
     else if (!p.pdfW) { p.pdfW = 1; Ink.pdfDraw(p, 1.5).then(c => { p.pdfW = 0; p.pdfB = c; soft(p); sharp(); }, () => { p.pdfW = 0; if (p.msg) { p.msg.textContent = 'ملف هالصفحة مو موجود على هالجهاز.'; p.msg.hidden = false; } }); }
     if (hi && p.hi?.key === hi) x.drawImage(p.hi.c, p.hi.r[0], p.hi.r[1], p.hi.r[2] - p.hi.r[0], p.hi.r[3] - p.hi.r[1]);
   }
+  const ribbon = (x, p) => { if (!p.bk) return; x.fillStyle = '#b81f57'; x.beginPath(); x.moveTo(26, 0); x.lineTo(58, 0); x.lineTo(58, 62); x.lineTo(42, 48); x.lineTo(26, 62); x.fill(); };
   let hiT;
   function sharp() { // the screen-sized canvas
     if (!id || !VW) return;
@@ -97,7 +127,7 @@ const Ed = (() => {
     const a = DPR * cam.s, k = key(), hi = [];
     for (const p of P) if (seen(p) && p.state === 2) {
       cx.save(); cx.setTransform(a, 0, 0, a, DPR * (cam.x + p.x * cam.s), DPR * (cam.y + p.y * cam.s)); cx.beginPath(); cx.rect(0, 0, p.w, p.h); cx.clip();
-      back(cx, p, k); Ink.drawItems(cx, p.items, dark(p), sharpSoon, sel?.live && sel.p === p ? sel.set : null); cx.restore();
+      back(cx, p, k); Ink.drawItems(cx, p.items, dark(p), sharpSoon, sel?.live && sel.p === p ? sel.set : null); ribbon(cx, p); cx.restore();
       if (p.pdf && a > 1.55 && p.hi?.key !== k) hi.push(p);
     }
     clearTimeout(hiT); if (hi.length) hiT = setTimeout(async () => {
@@ -151,18 +181,14 @@ const Ed = (() => {
 
   // pointer input
   const ptr = new Map(); let pan = null, glide = 0, gest = null;
-  function springs() { // settle back if the page was pulled past its end
-    const y = cam.y; clamp(); const to = cam.y; cam.y = y; if (Math.abs(y - to) < 1) return false;
-    const f = () => { cam.y += (to - cam.y) * .2; if (Math.abs(to - cam.y) < .6) { cam.y = to; glide = 0; return moved(true); } moved(false, 2); glide = requestAnimationFrame(f); }; glide = requestAnimationFrame(f); return true;
-  }
-  const stopGlide = () => { cancelAnimationFrame(glide); glide = 0; };
+  const stopGlide = () => { cancelAnimationFrame(glide); glide = 0; goal = null; };
   view.addEventListener('touchstart', e => { if (!e.target.closest('textarea,button')) e.preventDefault(); }, { passive: false });
   view.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
   view.addEventListener('contextmenu', e => e.preventDefault());
   view.addEventListener('pointerdown', e => {
     if (e.target.closest('#sel,#selmenu,#tbox,button')) return;
     closeMenu(); vr = view.getBoundingClientRect(); try { view.setPointerCapture(e.pointerId); } catch { }
-    const x = e.clientX - vr.left, y = e.clientY - vr.top, now = performance.now(); stopGlide();
+    const x = e.clientX - vr.left, y = e.clientY - vr.top, now = performance.now(); arrive(); stopGlide();
     if (txt) { commitText(); if (T.tool === 'text') { gest = { dead: 1 }; ptr.set(e.pointerId, { x, y, off: 1 }); return; } }
     if (e.pointerType === 'pen') {
       lastPen = now; if (T.finger == null) { T.finger = false; saveT(); tools(); }
@@ -174,10 +200,10 @@ const Ed = (() => {
     if (e.isPrimary) { ptr.clear(); gest = null; pan = null; } const off = act?.pen || now - lastPen < 400; ptr.set(e.pointerId, { x, y, off }); if (off) return;
     const L = [...ptr.values()].filter(q => !q.off);
     if (L.length === 1) { gest = { n: 1, t: now, far: 0 }; if (fingerWrites() && T.tool !== 'hand') start(e, x, y, T.tool); else startPan(e, x, y); }
-    else { if (act) cancel(); gest ||= { n: 1, t: now, far: 0 }; gest.n = L.length; pan = null; if (L.length === 2) gest.two = twin(L); }
+    else { if (act) cancel(); gest ||= { n: 1, t: now, far: 0 }; gest.n = L.length; pan = null; if (L.length === 2) { gest.two = twin(L); gest.rx = cam.x; gest.ry = cam.y; gest.vx = 0; gest.s0 = cam.s; } }
   });
   const twin = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 });
-  const startPan = (e, x, y) => pan = { cx: cam.x, cy: cam.y, rx: cam.x, ry: cam.y, id: e.pointerId, x, y, x0: x, y0: y, vx: 0, vy: 0, t: performance.now(), t0: performance.now(), type: e.pointerType };
+  const startPan = (e, x, y) => { over = 0; pan = { cx: cam.x, cy: cam.y, rx: cam.x, ry: cam.y, id: e.pointerId, x, y, x0: x, y0: y, vx: 0, vy: 0, t: performance.now(), t0: performance.now(), type: e.pointerType }; };
   view.addEventListener('pointermove', e => {
     const x = e.clientX - vr.left, y = e.clientY - vr.top;
     if (act && act.id === e.pointerId) { if (act.pen) lastPen = performance.now(); return act.move(e, x, y); }
@@ -185,10 +211,10 @@ const Ed = (() => {
     if (gest?.two && !pan) {
       const L = [...ptr.values()].filter(v => !v.off); if (L.length < 2) return;
       const n = twin(L), o = gest.two; gest.move = (gest.move || 0) + Math.hypot(n.x - o.x, n.y - o.y) + Math.abs(n.d - o.d); if (gest.move < 10) { gest.two = n; return; }
-      const s = Math.max(.25, Math.min(10, cam.s * n.d / o.d)), k = s / cam.s; cam.x = n.x - (o.x - cam.x) * k; cam.y = n.y - (o.y - cam.y) * k; cam.s = s; gest.two = n; moved();
+      const s = Math.max(.25, Math.min(10, cam.s * n.d / o.d)), k = s / cam.s; gest.rx = n.x - (o.x - gest.rx) * k; gest.ry = n.y - (o.y - gest.ry) * k; gest.vx = gest.vx * .6 + (n.x - o.x) / 16 * .4; cam.s = s; gest.two = n; pull(gest.rx, gest.ry);
     } else if (pan && pan.id === e.pointerId) {
-      const now = performance.now(), dt = Math.max(1, now - pan.t), dx = x - pan.x, dy = y - pan.y; if (!pan.on && Math.hypot(x - pan.x0, y - pan.y0) < 6) return; pan.on = 1;
-      pan.rx += dx; pan.ry += dy; cam.x = pan.rx; cam.y = pan.ry; pan.vx = pan.vx * .6 + dx / dt * .4; pan.vy = pan.vy * .6 + dy / dt * .4; pan.x = x; pan.y = y; pan.t = now; moved(false, 1); pan.rx = cam.x;
+      const now = performance.now(), dt = Math.max(1, now - pan.t), dx = x - pan.x, dy = y - pan.y; if (!pan.on && Math.hypot(x - pan.x0, y - pan.y0) < 6) return; if (!pan.on) { pan.on = 1; pan.ax = side() && P[pi].w * cam.s <= VW ? Math.abs(x - pan.x0) > Math.abs(y - pan.y0) ? 'x' : 'y' : ''; }
+      if (pan.ax !== 'y') { pan.rx += dx; pan.vx = pan.vx * .6 + dx / dt * .4; } if (pan.ax !== 'x') { pan.ry += dy; pan.vy = pan.vy * .6 + dy / dt * .4; } pan.x = x; pan.y = y; pan.t = now; pull(pan.rx, pan.ry); if (!side()) pan.rx = cam.x;
       if (!hinted && pan.type === 'touch' && !lastPen && T.finger == null && T.tool !== 'hand' && iPad) { hinted = true; toast('الإصبع يحرك الصفحة والقلم يكتب. تبين تكتبين بصبعج؟ اضغطي زر الإصبع فوق.', 5000); }
     }
   });
@@ -198,18 +224,20 @@ const Ed = (() => {
     if (pan && pan.id === e.pointerId) {
       const p = pan; pan = null;
       if (!p.on) { if (performance.now() - p.t0 < 350) tap(x, y); }
-      else if (springs()) { }
+      else if (letGo(performance.now() - p.t < 80 ? p.vx : 0)) { }
       else if (performance.now() - p.t < 60 && Math.hypot(p.vx, p.vy) > .15) { let { vx, vy } = p, last = performance.now(); const f = n => { const d = Math.min(40, n - last); last = n; cam.x += vx * d; cam.y += vy * d; const q = Math.pow(.9965, d); vx *= q; vy *= q; const y0 = cam.y; moved(); if (Math.hypot(vx, vy) > .03 && Math.abs(cam.y - y0) < 1) glide = requestAnimationFrame(f); }; glide = requestAnimationFrame(f); }
     }
     if (ptr.delete(e.pointerId) && !ptr.size) {
       if (gest?.n > 1 && performance.now() - lastPen > 1200 && (gest.move || 0) < 10 && performance.now() - gest.t < 320) gest.n === 2 ? doUndo() : doRedo();
       gest = null;
-    } else if (gest?.two && [...ptr.values()].filter(v => !v.off).length < 2) gest.two = null;
+    } else if (gest?.two && [...ptr.values()].filter(v => !v.off).length < 2) { gest.two = null; if (gest.move >= 10) { if (Math.abs(cam.s / gest.s0 - 1) > .12) over = 0; letGo(gest.vx); } }
   };
   view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+  let whX = 0, whT = 0, whL = 0;
   view.addEventListener('wheel', e => {
-    e.preventDefault(); stopGlide();
+    e.preventDefault(); arrive(); stopGlide();
     if (e.ctrlKey || e.metaKey) { const x = e.clientX - vr.left, y = e.clientY - vr.top, s = Math.max(.25, Math.min(10, cam.s * Math.exp(-e.deltaY * .01))), k = s / cam.s; cam.x = x - (x - cam.x) * k; cam.y = y - (y - cam.y) * k; cam.s = s; }
+    else if (side() && Math.abs(e.deltaX) > Math.abs(e.deltaY) && P[pi].w * cam.s <= VW) { const now = performance.now(); if (now - whT > 300) whX = 0; whT = now; whX += e.deltaX; if (Math.abs(whX) > 60 && now - whL > 500) { whL = now; slide(pi + Math.sign(whX) * sgn()); whX = 0; } return; }
     else { cam.x -= e.deltaX; cam.y -= e.deltaY; }
     moved();
   }, { passive: false });
@@ -354,12 +382,12 @@ const Ed = (() => {
     a.oninput = () => { a.dir = !a.value || Ink.isAr(a.value) ? 'rtl' : 'ltr'; a.style.height = '0'; a.style.height = a.scrollHeight + 'px'; };
     tbox.replaceChildren(a); tbox.hidden = false; styleText(); tools();
     if (it) { sel = { p, set: new Set([it]), live: 1, b: Ink.box(it), f: { ox: 0, oy: 0, dx: 0, dy: 0, k: 1, a: 0 } }; sharp(); sel = null; }
-    const sy = (p.y + txt.y) * cam.s + cam.y; if ((iPad || innerWidth < 900) && sy > VH * .4) { cam.y -= sy - VH * .25; const y = cam.y; moved(); cam.y = y; }
+    const sy = (p.y + txt.y) * cam.s + cam.y; if ((iPad || innerWidth < 900) && sy > VH * .4) { cam.y -= sy - VH * .25; txt.up = 1; moved(false, 1); }
     overlay(); a.focus({ preventScroll: true });
   }
   function styleText() { if (!txt) return; const a = txt.a, t = T.text; a.style.cssText = `font:${t.b ? 700 : 400} ${t.s}px/${Ink.LH} "${t.f}",Tajawal,sans-serif;color:${t.c};text-align:${t.al === 'c' ? 'center' : t.al === 'l' ? 'left' : t.al === 'r' ? 'right' : 'start'}`; tbox.style.width = txt.w + 'px'; a.oninput(); }
   function commitText() {
-    if (!txt) return; const { p, it, x, y, w, a } = txt, v = a.value.replace(/\s+$/, ''), t = T.text; txt = null; tbox.hidden = true; tbox.replaceChildren(); scrollTo(0, 0);
+    if (!txt) return; const { p, it, x, y, w, a, up } = txt, v = a.value.replace(/\s+$/, ''), t = T.text; txt = null; tbox.hidden = true; tbox.replaceChildren(); scrollTo(0, 0); if (up) letGo(0);
     const n = v && { t: 't', id: it?.id || uid('t'), x: Ink.r2(x), y: Ink.r2(y), w, s: t.s, f: t.f, c: t.c, b: t.b, al: t.al, v };
     if (!n && !it) return; if (n && it && JSON.stringify({ ...it, al: it.al || '' }) === JSON.stringify(n)) return sharp();
     const b = it ? p.items.flatMap(i => i === it ? n || [] : i) : [...p.items, n]; commit([{ p, a: p.items, b }]); if (n) Ink.fontsReady([n]).then(() => { soft(p); sharp(); });
@@ -412,9 +440,9 @@ const Ed = (() => {
 
   // pages
   const putPages = pages => { const it = item(); Store.put('items', { ...it, pages, updated: Date.now() }); rebuild(); };
-  function rebuild() { const old = new Map(P.map(p => [p.id, p])); commitText(); drop(); P = item().pages.map(m => { const p = old.get(m.id); old.delete(m.id); return p ? Object.assign(p, { t: m.t, c: m.c, w: m.w, h: m.h, bk: m.bk }) : mk(m); }); old.forEach(p => p.el?.remove()); layout(); P.forEach(p => soft(p)); moved(true); if (!$('thumbs').hidden) thumbs(); }
+  function rebuild() { const old = new Map(P.map(p => [p.id, p])), here = P[pi]?.id; commitText(); drop(); P = item().pages.map(m => { const p = old.get(m.id); old.delete(m.id); return p ? Object.assign(p, { t: m.t, c: m.c, w: m.w, h: m.h, bk: m.bk }) : mk(m); }); old.forEach(p => p.el?.remove()); pi = P.findIndex(p => p.id === here); if (pi < 0) pi = 0; layout(); P.forEach(p => soft(p)); moved(true); if (!$('thumbs').hidden) thumbs(); }
   const like = p => p && !p.pdf ? { t: p.t, c: p.c, w: p.w, h: p.h } : { t: 'ruled', c: '#ffffff', w: p?.w > p?.h ? Ink.H0 : Ink.W0, h: p?.w > p?.h ? Ink.W0 : Ink.H0 };
-  async function addPage(i, L) { await save(); const a = item().pages.slice(); L ||= [{ id: uid('p'), ...like(P[i]) }]; a.splice(i + 1, 0, ...L); putPages(a); go(i + 1); }
+  async function addPage(i, L) { await save(); const a = item().pages.slice(); L ||= [{ id: uid('p'), ...like(P[i]) }]; a.splice(i + 1, 0, ...L); putPages(a); side() ? slide(i + 1) : go(i + 1); }
   async function fromFile(i) {
     const F = await pickFiles('application/pdf,image/*', true); let L = [];
     for (const f of F) try {
@@ -427,10 +455,11 @@ const Ed = (() => {
   async function delPage(i) {
     if (P.length < 2) return toast('الدفتر لازم تكون فيه صفحة وحدة على الأقل.');
     if (!await ask(`تمسحين صفحة ${ar(i + 1)}؟`, 'كل اللي مكتوب فيها ينمسح وما يرجع.', 'امسحيها')) return;
-    const m = item().pages[i]; P[i].dirty = 0; await save(); putPages(item().pages.filter(q => q.id !== m.id)); Store.drop(m.id);
+    const m = item().pages[i]; P[i].dirty = 0; await save(); if (pi === i) pi = i ? i - 1 : 1; putPages(item().pages.filter(q => q.id !== m.id)); Store.drop(m.id);
   }
   const swapPage = async (i, j) => { if (j < 0 || j >= P.length) return; await save(); const a = item().pages.slice(); [a[i], a[j]] = [a[j], a[i]]; putPages(a); };
-  const flag = async i => { await save(); const a = item().pages.slice(); a[i] = { ...a[i], bk: a[i].bk ? 0 : 1 }; putPages(a); };
+  const flag = async i => { await save(); const a = item().pages.slice(), on = !a[i].bk; a[i] = { ...a[i], bk: on ? 1 : 0 }; putPages(a); mark(); toast(on ? 'انحفظت الصفحة. تلقينها بزر الصفحات، وبالمفضلة على الرف.' : 'انشال البوك مارك.'); };
+  const mark = () => { const on = !!P[cur()]?.bk, b = $('eMark'); if (b.dataset.on === String(on)) return; b.dataset.on = on; b.setAttribute('aria-pressed', on); b.firstChild.setAttribute('fill', on ? 'currentColor' : 'none'); };
   function paperDlg(i, all) {
     const p = P[i]; if (p.pdf) return toast('هالصفحة من ملف PDF، وورقها ما يتغير.'); let t = p.t, c = p.c; const box = el('div');
     const draw = () => box.replaceChildren(...paperPick(t, c, p.w > p.h, (a, b) => { t = a; c = b; draw(); })); draw();
@@ -438,36 +467,37 @@ const Ed = (() => {
   }
   async function asCover(i) { const p = P[i]; if (p.state !== 2) return; const c = await Ink.pageCanvas(p, p.items, .7), b = await Store.addBlob(await Ink.toBlob(c, 'image/jpeg', .88)); const it = item(); Store.put('items', { ...it, cover: { ...it.cover, img: b, nl: 1 } }); toast('صارت كفر الدفتر.'); }
   const pageMenu = i => [
-    { t: 'خليها كفر الدفتر', i: 'cover', f: () => asCover(i) }, { t: P[i].bk ? 'شيلي العلامة' : 'حطي عليها علامة', i: 'star', f: () => flag(i) }, { t: 'تغيير الورق', i: 'paper', f: () => paperDlg(i) }, { t: 'تكرار الصفحة', i: 'copy', f: () => dup(i) },
+    { t: 'خليها كفر الدفتر', i: 'cover', f: () => asCover(i) }, { t: P[i].bk ? 'شيلي البوك مارك' : 'بوك مارك', i: 'mark', f: () => flag(i) }, { t: 'تغيير الورق', i: 'paper', f: () => paperDlg(i) }, { t: 'تكرار الصفحة', i: 'copy', f: () => dup(i) },
     { t: 'نزّلي الصفحة كصورة', i: 'export', f: () => pngPage(i) }, i > 0 && { t: 'قدميها', i: 'up', f: () => swapPage(i, i - 1) }, i < P.length - 1 && { t: 'أخريها', i: 'down', f: () => swapPage(i, i + 1) }, null, { t: 'مسح الصفحة', i: 'trash', bad: 1, f: () => delPage(i) }];
   async function pngPage(i) { const p = P[i]; commitText(); if (p.state !== 2) return; toast('أجهز الصورة…', 0); offerFile(`${cleanName(item().title)} ${i + 1}.png`, await Ink.toBlob(await Ink.pageCanvas(p, p.items, 2.5))); }
   let thIO, onlyBk = false;
   function thumbs() {
     const t = $('thumbs'), top = t.scrollTop, now = cur(); t.hidden = false; thIO?.disconnect();
     thIO = new IntersectionObserver(E => E.forEach(async e => { if (!e.isIntersecting) return; thIO.unobserve(e.target); const p = P[e.target.dataset.n]; if (!p) return; try { const L = p.items || (await Store.getContent(p.id, p.u || 0))?.d.items || [], c = await Ink.pageCanvas(p, L, .38); e.target.width = c.width; e.target.height = c.height; e.target.getContext('2d').drawImage(c, 0, 0); } catch { } }), { root: t, rootMargin: '300px' });
-    const list = P.map((p, i) => [p, i]).filter(([p]) => !onlyBk || p.bk).map(([p, i]) => { const c = el('canvas', { width: Math.round(p.w * .38), height: Math.round(p.h * .38) }); c.dataset.n = i; thIO.observe(c); return el('div', { class: 'th' + (i === now ? ' on' : '') }, el('button', { class: 'open', 'aria-label': 'صفحة ' + ar(i + 1), onclick: () => { go(i); if (innerWidth < 900) t.hidden = true; else thumbs(); } }, c), el('div', {}, (p.bk ? '★ ' : '') + ar(i + 1), el('button', { class: 'ic', 'aria-label': 'خيارات الصفحة', onclick: e => menu(e.currentTarget, pageMenu(i)) }, icon('dots')))); });
-    t.replaceChildren(el('header', {}, 'الصفحات', el('span', {}, chip('المعلّمة', onlyBk, () => { onlyBk = !onlyBk; thumbs(); }), el('button', { class: 'ic', 'aria-label': 'إغلاق', onclick: () => t.hidden = true }, icon('close')))), list.length ? el('div', { class: 'list' }, list) : el('p', {}, 'ما في صفحات معلّمة. حطي علامة من قائمة أي صفحة.'));
+    const list = P.map((p, i) => [p, i]).filter(([p]) => !onlyBk || p.bk).map(([p, i]) => { const c = el('canvas', { width: Math.round(p.w * .38), height: Math.round(p.h * .38) }); c.dataset.n = i; thIO.observe(c); return el('div', { class: 'th' + (i === now ? ' on' : '') }, el('button', { class: 'open', 'aria-label': 'صفحة ' + ar(i + 1), onclick: () => { go(i); if (innerWidth < 900) t.hidden = true; else thumbs(); } }, c), el('div', {}, el('span', { style: 'display:flex;align-items:center;gap:4px' }, p.bk && (() => { const k = icon('mark', 20); k.setAttribute('fill', 'currentColor'); k.style.color = 'var(--hot)'; return k; })(), ar(i + 1)), el('button', { class: 'ic', 'aria-label': 'خيارات الصفحة', onclick: e => menu(e.currentTarget, pageMenu(i)) }, icon('dots')))); });
+    t.replaceChildren(el('header', {}, 'الصفحات', el('span', {}, chip('البوك مارك', onlyBk, () => { onlyBk = !onlyBk; thumbs(); }), el('button', { class: 'ic', 'aria-label': 'إغلاق', onclick: () => t.hidden = true }, icon('close')))), list.length ? el('div', { class: 'list' }, list) : el('p', {}, 'ما حطيتي بوك مارك على أي صفحة. افتحي الصفحة واضغطي زر البوك مارك فوق.'));
     t.scrollTop = top; if (!top) t.querySelector('.on')?.scrollIntoView({ block: 'center' });
   }
 
   // open, close, buttons
-  function open(i) {
-    id = i; const it = item(); P = it.pages.map(mk); undo = []; redo = []; sel = null; $('ed').hidden = false; $('lib').hidden = true; $('eTitle').textContent = it.title; stage.replaceChildren(more);
-    VW = 0; size(); layout(); cam = { s: fitS(), x: VW / 2, y: 14 }; tools(); buttons(); let n = 0; try { n = +localStorage['pg:' + i] || 0; } catch { } go(Math.min(n, P.length - 1));
+  function open(i, at_) {
+    id = i; pi = 0; over = 0; const it = item(); P = it.pages.map(mk); undo = []; redo = []; sel = null; $('ed').hidden = false; $('lib').hidden = true; $('eTitle').textContent = it.title; stage.replaceChildren(more);
+    VW = 0; size(); layout(); cam = { s: fitS(), x: VW / 2, y: 14 }; tools(); buttons(); let n = 0; try { n = +localStorage['pg:' + i] || 0; } catch { } pi = Math.min(at_ ?? n, P.length - 1); cam.s = fitS(); delete $('eMark').dataset.on; go(pi);
   }
   async function close() {
     if (!id) return; commitText(); drop(); stopGlide(); if (item() && !item().gone) await save().catch(() => { }); P.forEach(p => { if (p.base) p.base.width = 0; }); id = null; P = []; stage.replaceChildren(); crisp.width = wet.width = 0; VW = 0;
     $('thumbs').hidden = true; $('ed').hidden = true; $('lib').hidden = false; Store.reload();
   }
-  $('eBack').onclick = close; $('eUndo').onclick = doUndo; $('eRedo').onclick = doRedo; $('ePages').onclick = $('pgno').onclick = () => $('thumbs').hidden ? thumbs() : $('thumbs').hidden = true; $('zoom').onclick = () => { const y = (VH / 2 - cam.y) / cam.s; cam.s = fitS(); cam.x = VW / 2; cam.y = VH / 2 - y * cam.s; moved(true); };
+  $('eBack').onclick = close; $('eMark').onclick = () => flag(cur()); $('eUndo').onclick = doUndo; $('eRedo').onclick = doRedo; $('ePages').onclick = $('pgno').onclick = () => $('thumbs').hidden ? thumbs() : $('thumbs').hidden = true; $('zoom').onclick = () => { const y = (VH / 2 - cam.y) / cam.s; cam.s = fitS(); cam.x = VW / 2; cam.y = VH / 2 - y * cam.s; moved(true); };
   $('eTitle').onclick = async () => { const t = await askText('اسم الدفتر', item().title); if (t) Store.put('items', { ...item(), title: t }); };
   $('eAdd').onclick = e => { const i = cur(); menu(e.currentTarget, [{ t: 'صفحة بنفس الورق', i: 'addpage', f: () => addPage(i) }, { t: 'صفحة بورق ثاني', i: 'paper', f: () => { let t = 'ruled', c = '#ffffff', p = P[i]; const box = el('div'), draw = () => box.replaceChildren(...paperPick(t, c, p.w > p.h, (a, b) => { t = a; c = b; draw(); })); draw(); dialog('صفحة جديدة', box, [{ t: 'أضيفيها', main: 1, f: () => { closeDlg(); addPage(i, [{ id: uid('p'), ...like(p), t, c }]); } }, { t: 'إلغاء' }]); } }, { t: 'من ملف PDF أو صورة', i: 'import', f: () => fromFile(i) }, { t: 'نسخة من هالصفحة', i: 'copy', f: () => dup(i) }]); };
-  $('eMore').onclick = e => { const i = cur(), it = item(); menu(e.currentTarget, [{ t: 'نزّلي الدفتر PDF', i: 'export', f: async () => { commitText(); await save(); exportItem(item()); } }, it.pages[0]?.pdf && { t: 'نزّلي الملف الأصلي', i: 'export', f: async () => offerFile(cleanName(it.title) + '.pdf', await Store.getBlob(it.pages[0].pdf.b)) }, { t: 'تغيير كفر الدفتر', i: 'cover', f: () => coverDlg(it) }, null, ...pageMenu(i)]); };
+  $('eMore').onclick = e => { const i = cur(), it = item(); menu(e.currentTarget, [{ t: 'نزّلي الدفتر PDF', i: 'export', f: async () => { commitText(); await save(); exportItem(item()); } }, it.pages[0]?.pdf && { t: 'نزّلي الملف الأصلي', i: 'export', f: async () => offerFile(cleanName(it.title) + '.pdf', await Store.getBlob(it.pages[0].pdf.b)) }, { t: 'تغيير كفر الدفتر', i: 'cover', f: () => coverDlg(it) }, { t: 'طريقة التقليب', i: 'flip', f: () => menu($('eMore'), [['ltr', 'على جنب، مثل GoodNotes'], ['rtl', 'على جنب، مثل الكتاب العربي'], ['down', 'وحدة تحت الثانية']].map(([v, t]) => ({ t: (T.flip === v ? '✓ ' : '') + t, f: () => { const i = cur(); T.flip = v; saveT(); drop(); commitText(); cam.s = fitS(); layout(); cam.x = VW / 2; go(i); } }))) }, null, ...pageMenu(i)]); };
   addEventListener('keydown', e => {
     if (!id || e.target.closest('input,textarea') || $('dlg').open) return; const m = e.ctrlKey || e.metaKey, k = e.code;
     if (m && k === 'KeyZ') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); } else if (m && k === 'KeyY') { e.preventDefault(); doRedo(); }
     else if (m && k === 'KeyC' && sel) { clip = [...sel.set]; opts(); } else if ((k === 'Delete' || k === 'Backspace') && sel) { e.preventDefault(); delSel(); } else if (k === 'Escape') drop();
-    else if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); go(cur() + (k === 'PageDown' ? 1 : -1)); }
+    else if (k === 'PageDown' || k === 'PageUp') { e.preventDefault(); slide(cur() + (k === 'PageDown' ? 1 : -1)); }
+    else if (side() && (k === 'ArrowRight' || k === 'ArrowLeft')) { e.preventDefault(); slide(pi + (k === 'ArrowRight' ? 1 : -1) * sgn()); }
   });
   addEventListener('paste', e => { if (!id || e.target.closest('input,textarea')) return; const F = [...e.clipboardData.files].filter(f => f.type.startsWith('image/')); if (F.length) { e.preventDefault(); putPics(F); } else if (clip) paste(clip); });
   view.addEventListener('dragover', e => e.preventDefault()); view.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); putPics([...e.dataTransfer.files].filter(f => f.type.startsWith('image/'))); });
