@@ -77,7 +77,6 @@ svg{display:block}
 .sp{flex:1}
 .tools{background:var(--card);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;padding:4px calc(8px + var(--sr)) 4px calc(8px + var(--sl))}
 #tools,#opts,#dtools{display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none;max-width:100%}
-#opts{flex-wrap:wrap;row-gap:0}
 #opts{flex:1;border-inline-start:1px solid var(--line);padding-inline-start:10px;min-height:44px}
 #tools::-webkit-scrollbar,#opts::-webkit-scrollbar,#dtools::-webkit-scrollbar{display:none}
 @media(max-width:820px){#opts{flex:1 1 100%;border:0;padding:0}}

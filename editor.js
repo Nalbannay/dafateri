@@ -24,18 +24,19 @@ const Ed = (() => {
     let y = 0; W = Math.max(1, ...P.map(p => p.w));
     P.forEach((p, i) => { if (side()) { p.x = sgn() * i * (W + 60) - p.w / 2; p.y = 0; } else { p.x = -p.w / 2; p.y = y; y += p.h + GAP; } if (p.el) place(p); });
     H = side() ? Math.max(...P.map(p => p.h)) : y;
-    more.style.cssText = side() ? (l => l ? `left:${sgn() > 0 ? l.x + l.w + 26 : l.x - 26}px;top:300px;transform:${sgn() > 0 ? 'none' : 'translateX(-100%)'}` : '')(P[P.length - 1]) : `left:0;top:${H + 10}px`;
+    more.style.cssText = side() ? 'display:none' : `left:0;top:${H + 10}px`;
   }
   const more = el('button', { id: 'more', dir: 'rtl', onclick: () => addPage(P.length - 1) }, '+ صفحة جديدة');
   const place = p => p.el.style.cssText = `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px;background:${p.pdf ? '#fff' : p.c}`;
-  const fitS = () => Math.min((VW - (VW > 700 ? 48 : 12)) / (side() ? P[pi]?.w || W : W), 1.75);
+  const fitS = () => side() ? Math.min((VW - (VW > 700 ? 48 : 12)) / (P[pi]?.w || W), (VH - 120) / (P[pi]?.h || H || 1), 1.75) : Math.min((VW - (VW > 700 ? 48 : 12)) / W, 1.75);
+  const fixed = () => side() && cam.s <= fitS() * 1.03; // the whole page is on screen and stays still
   const homeX = p => p.w * cam.s <= VW ? VW / 2 - (p.x + p.w / 2) * cam.s : VW - (p.x + p.w) * cam.s - 24;
   function clamp() {
     const p = P[pi];
     if (side() && p) { // one page at a time
-      cam.s = Math.max(fitS() * .75, Math.min(10, cam.s)); const w = p.w * cam.s, h = p.h * cam.s;
+      cam.s = Math.max(fitS(), Math.min(10, cam.s)); const w = p.w * cam.s, h = p.h * cam.s;
       cam.x = w <= VW ? homeX(p) : Math.max(VW - (p.x + p.w) * cam.s - 24, Math.min(24 - p.x * cam.s, cam.x));
-      cam.y = h + 28 <= VH ? Math.max(14, (VH - h) / 2) : Math.max(VH - h - 66, Math.min(14, cam.y)); return;
+      cam.y = h + 28 <= VH ? (VH - h) / 2 - 6 : Math.max(VH - h - 66, Math.min(14, cam.y)); return;
     }
     cam.s = Math.max(Math.min(.25, fitS()), Math.min(10, cam.s));
     const hw = W / 2 * cam.s, m = 40; cam.x = hw * 2 + 2 * m <= VW ? VW / 2 : Math.max(VW - hw - m, Math.min(hw + m, cam.x));
@@ -48,6 +49,13 @@ const Ed = (() => {
     moved(false, 1);
   }
   const canAdd = () => Math.abs(over) > VW * .36 && (P[pi].pdf || P[pi].items?.length);
+  function swipe(dx, dy, vx) {
+    if (Math.abs(dx) < Math.abs(dy) * 1.3 || !(Math.abs(dx) > 60 || Math.abs(dx) > 25 && Math.abs(vx) > .45)) return;
+    if (dx * sgn() > 0) return pi && slide(pi - 1);
+    if (pi < P.length - 1) return slide(pi + 1);
+    if (P[pi].pdf || P[pi].items?.length) { addPage(pi); toast('انضافت صفحة جديدة.', 1800); } else toast('هذي آخر صفحة. اكتبي فيها وبعدين اسحبي عشان تنضاف صفحة جديدة.', 3500);
+  }
+  const fit = () => { cam.s = fitS(); over = 0; moved(true); };
   function letGo(vx, slop = 0) { // finger lifted: turn the page, add one, or settle back
     const o = over; over = 0;
     if (side() && o) {
@@ -79,9 +87,9 @@ const Ed = (() => {
   function go(i, top) { pi = Math.max(0, Math.min(P.length - 1, i)); const p = P[pi]; stopGlide(); over = 0; if (side()) cam.x = homeX(p); cam.y = 14 - p.y * cam.s - (top || 0); moved(true); }
   function size() {
     const r = view.getBoundingClientRect(); vr = r; if (!r.width) return;
-    const k = VW ? r.width / VW : 0; stopGlide(); over = 0; VW = r.width; VH = r.height; DPR = Math.min(2, devicePixelRatio || 1);
+    const k = VW ? r.width / VW : 0, wasFit = VW && P.length && fixed(); stopGlide(); over = 0; VW = r.width; VH = r.height; DPR = Math.min(2, devicePixelRatio || 1);
     for (const c of [crisp, wet]) { c.width = Math.round(VW * DPR); c.height = Math.round(VH * DPR); }
-    cc = null; if (k && P.length) { cam.s *= k; cam.x *= k; cam.y *= k; moved(true); }
+    cc = null; if (wasFit) { cam.s = fitS(); moved(true); } else if (k && P.length) { cam.s *= k; cam.x *= k; cam.y *= k; moved(true); }
   }
   const viewRO = new ResizeObserver(size); viewRO.observe(view);
 
@@ -227,12 +235,14 @@ const Ed = (() => {
       const n = twin(L), o = gest.two;
       if (!gest.on) {
         const f = gest.from; gest.move = Math.max(gest.move || 0, Math.hypot(n.x - f.x, n.y - f.y) + Math.abs(n.d - f.d)); const go_ = intent({ x0: f.x, y0: f.y, t0: gest.t2 }, gest.move, performance.now(), 1); gest.two = n;
-        if (go_ < 0) { L.forEach(v => v.off = 1); gest.two = null; } if (go_ < 1) return; gest.on = 1; return;
+        if (go_ < 0) { L.forEach(v => v.off = 1); gest.two = null; } if (go_ < 1) return; gest.on = 1; gest.fx = fixed(); return;
       }
       if (!gest.zoom && Math.abs(n.d - gest.from.d) > 28) { gest.zoom = 1; o.d = n.d; } // two fingers moving together never change the size
+      if (gest.fx && !gest.zoom) { gest.vx = gest.vx * .6 + (n.x - o.x) / 16 * .4; gest.two = gest.last = n; return; }
       const s = gest.zoom ? Math.max(.25, Math.min(10, cam.s * n.d / o.d)) : cam.s, k = s / cam.s; gest.rx = n.x - (o.x - gest.rx) * k; gest.ry = n.y - (o.y - gest.ry) * k; gest.vx = gest.vx * .6 + (n.x - o.x) / 16 * .4; cam.s = s; gest.two = n; pull(gest.rx, gest.ry);
     } else if (pan && pan.id === e.pointerId) {
-      const now = performance.now(), dt = Math.max(1, now - pan.t), dx = x - pan.x, dy = y - pan.y; if (!pan.on) { const go_ = pan.type === 'touch' ? intent(pan, Math.hypot(x - pan.x0, y - pan.y0), now) : Math.hypot(x - pan.x0, y - pan.y0) >= 6 ? 1 : 0; if (go_ < 0) { if (q) q.off = 1; pan = null; } if (go_ < 1) return; pan.on = 1; pan.slop = x - pan.x0; pan.x = x; pan.y = y; pan.t = now; pan.ax = side() && P[pi].w * cam.s <= VW ? Math.abs(x - pan.x0) > Math.abs(y - pan.y0) ? 'x' : 'y' : ''; return; }
+      const now = performance.now(), dt = Math.max(1, now - pan.t), dx = x - pan.x, dy = y - pan.y; if (!pan.on) { const go_ = pan.type === 'touch' ? intent(pan, Math.hypot(x - pan.x0, y - pan.y0), now) : Math.hypot(x - pan.x0, y - pan.y0) >= 6 ? 1 : 0; if (go_ < 0) { if (q) q.off = 1; pan = null; } if (go_ < 1) return; pan.on = 1; pan.fx = fixed(); pan.slop = x - pan.x0; pan.x = x; pan.y = y; pan.t = now; pan.ax = side() && P[pi].w * cam.s <= VW ? Math.abs(x - pan.x0) > Math.abs(y - pan.y0) ? 'x' : 'y' : ''; return; }
+      if (pan.fx) { pan.vx = pan.vx * .6 + dx / dt * .4; pan.x = x; pan.y = y; pan.t = now; return; }
       if (pan.ax !== 'y') { pan.rx += dx; pan.vx = pan.vx * .6 + dx / dt * .4; } if (pan.ax !== 'x') { pan.ry += dy; pan.vy = pan.vy * .6 + dy / dt * .4; } pan.x = x; pan.y = y; pan.t = now; pull(pan.rx, pan.ry); if (!side()) pan.rx = cam.x;
       if (!hinted && pan.type === 'touch' && !lastPen && T.finger == null && T.tool !== 'hand' && iPad) { hinted = true; toast('الإصبع يحرك الصفحة والقلم يكتب. تبين تكتبين بصبعج؟ اضغطي زر الإصبع فوق.', 5000); }
     }
@@ -243,13 +253,14 @@ const Ed = (() => {
     if (pan && pan.id === e.pointerId) {
       const p = pan; pan = null;
       if (!p.on) { if (performance.now() - p.t0 < 350 && !(writing() && p.type === 'touch' && p.t0 - lastPen < 1500)) tap(x, y); }
+      else if (p.fx) swipe(x - p.x0, y - p.y0, performance.now() - p.t < 80 ? p.vx : 0);
       else if (letGo(performance.now() - p.t < 80 ? p.vx : 0, p.slop)) { }
       else if (performance.now() - p.t < 60 && Math.hypot(p.vx, p.vy) > .15) { let { vx, vy } = p, last = performance.now(); const f = n => { const d = Math.min(40, n - last); last = n; cam.x += vx * d; cam.y += vy * d; const q = Math.pow(.9965, d); vx *= q; vy *= q; const y0 = cam.y; moved(); if (Math.hypot(vx, vy) > .03 && Math.abs(cam.y - y0) < 1) glide = requestAnimationFrame(f); }; glide = requestAnimationFrame(f); }
     }
     if (ptr.delete(e.pointerId) && !ptr.size) {
       if (gest?.n > 1 && performance.now() - lastPen > 1500 && !gest.on && (gest.move || 0) < 10 && performance.now() - gest.t < 320) gest.n === 2 ? doUndo() : doRedo();
       gest = null;
-    } else if (gest?.two && [...ptr.values()].filter(v => !v.off).length < 2) { gest.two = null; if (gest.on) { if (Math.abs(cam.s / gest.s0 - 1) > .12) over = 0; letGo(gest.vx); } }
+    } else if (gest?.two && [...ptr.values()].filter(v => !v.off).length < 2) { const g = gest; g.two = null; if (g.on) { if (g.fx && !g.zoom) { if (g.last) swipe(g.last.x - g.from.x, g.last.y - g.from.y, g.vx); } else if (side() && cam.s < fitS() * 1.08) fit(); else { if (Math.abs(cam.s / g.s0 - 1) > .12) over = 0; letGo(g.vx); } } }
   };
   view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
   let whX = 0, whT = 0, whL = 0;
