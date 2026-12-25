@@ -200,7 +200,7 @@ const Ed = (() => {
   const writing = () => T.finger === false && lastPen > 0 && T.tool !== 'hand';
   function intent(q, d, now, two) { // 1: a real gesture, 0: not yet, -1: a palm
     if (!writing()) return d >= (two ? 10 : 6) ? 1 : 0;
-    const t = now - q.t0; if (q.t0 - lastPen > 3000) return d >= 14 && d / t > .07 ? 1 : 0;
+    const t = now - q.t0; if (q.t0 - lastPen < 1200) return t > 320 ? -1 : 0; if (q.t0 - lastPen > 3000) return d >= 14 && d / t > .07 ? 1 : 0;
     const by = penAt && Math.abs(q.x0 - penAt.x) < 330 && q.y0 - penAt.y > -60 && q.y0 - penAt.y < 420;
     return d >= (by ? 44 : 24) ? 1 : t > 320 ? -1 : 0;
   }
@@ -249,7 +249,7 @@ const Ed = (() => {
   });
   const up = e => {
     const x = e.clientX - vr.left, y = e.clientY - vr.top;
-    if (act && act.id === e.pointerId) { const a = act; if (a.pen) lastPen = performance.now(); if (e.type === 'pointercancel') cancel(); else { a.move(e, x, y); act = null; a.end(x, y); if (a.after) sharp(); } }
+    if (act && act.id === e.pointerId) { const a = act; if (a.pen) lastPen = performance.now(); if (e.type === 'pointercancel' && !a.keep) cancel(); else { a.move(e, x, y); act = null; a.end(x, y); if (a.after) sharp(); } }
     if (pan && pan.id === e.pointerId) {
       const p = pan; pan = null;
       if (!p.on) { if (performance.now() - p.t0 < 350 && !(writing() && p.type === 'touch' && p.t0 - lastPen < 1500)) tap(x, y); }
@@ -302,9 +302,9 @@ const Ed = (() => {
     };
     const make = () => held ? { t: 's', sh: 1, k: k === 'h' ? 'h' : 'b', c, w: k === 'h' ? w : Ink.r2(t.w), p: held.flat().map(Ink.r2) } : { t: 's', k, c, w, p: pts.flatMap(q => q.slice(0, n)) };
     const paint = () => wetSoon(() => { onPage(wx, p); Ink.drawItem(wx, make(), dark(p)); });
-    const arm = () => { clearTimeout(act.hold); act.hold = setTimeout(() => { if (!act || held) return; const g = Ink.guess(pts); if (g) { held = g; paint(); try { navigator.vibrate?.(8); } catch { } } }, 520); };
+    const arm = () => { clearTimeout(act.hold); if (T.pen.hold) act.hold = setTimeout(() => { if (!act || held) return; const g = Ink.guess(pts); if (g) { held = g; paint(); try { navigator.vibrate?.(8); } catch { } } }, 520); };
     act = {
-      ...base, undo: () => { }, move: (ev, mx, my) => {
+      ...base, keep: 1, undo: () => { }, move: (ev, mx, my) => {
         if (held) { if (held.length === 2 && Math.hypot(mx - sx, my - sy) > 8) { held = [held[0], at(p, mx, my)]; paint(); } return; }
         const L = ev.getCoalescedEvents?.(); (L?.length ? L : [ev]).forEach(v => add(v)); if (Math.hypot(mx - sx, my - sy) > 5) { sx = mx; sy = my; arm(); } paint();
       }, end: () => {
@@ -488,7 +488,7 @@ const Ed = (() => {
     const cols = L => { const d = colorPad(L, s.c, c => set('c', c)); d.style.cssText = 'display:flex'; return d; };
     const wid = (L, z) => L.map(w => keep(el('button', { class: 'wd' + (s.w === w ? ' on' : ''), 'aria-label': 'السماكة ' + ar(w), onclick: () => set('w', w) }, el('i', { style: `width:${z(w)}px;height:${z(w)}px` }))));
     const k = [];
-    if (t === 'pen') k.push(...[['b', 'جاف'], ['f', 'حبر'], ['p', 'رصاص']].map(([v, n]) => chip(n, s.k === v, () => set('k', v))), gap(), cols(INKS), gap(), ...wid([1.2, 2.4, 4, 7], w => 3 + w * 2.2));
+    if (t === 'pen') k.push(...[['b', 'جاف'], ['f', 'حبر'], ['p', 'رصاص']].map(([v, n]) => chip(n, s.k === v, () => set('k', v))), gap(), cols(INKS), gap(), ...wid([1.2, 2.4, 4, 7], w => 3 + w * 2.2), gap(), chip('أشكال بالتعليق', s.hold, () => { set('hold', s.hold ? 0 : 1); toast(s.hold ? 'الحين إذا وقفتي القلم آخر الخط، يتحول لشكل مرتب.' : 'انطفى. الخطوط تتم مثل ما ترسمينها.'); }));
     if (t === 'hl') k.push(cols(HLS), gap(), ...wid([10, 18, 28, 40], w => 5 + w * .5));
     if (t === 'eraser') k.push(chip('يمسح اللي يلمسه', s.m === 'part', () => set('m', 'part')), chip('يمسح الخط كله', s.m === 'all', () => set('m', 'all')), gap(), ...wid([12, 22, 44], w => w * .55));
     if (t === 'shape') k.push(...[['line', 'خط'], ['arrow', 'سهم'], ['rect', 'مربع'], ['ell', 'دائرة'], ['tri', 'مثلث']].map(([v, n]) => chip(n, s.g === v, () => set('g', v))), chip('تعبئة', s.fl, () => set('fl', s.fl ? 0 : 1)), gap(), cols(INKS), gap(), ...wid([1.2, 2.4, 4, 7], w => 3 + w * 2.2));
